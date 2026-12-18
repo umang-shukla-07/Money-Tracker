@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:ledgerlens/models/transaction_model.dart';
+import 'package:ledgerlens/services/database_service.dart';
 
 void main() {
   setUpAll(() {
@@ -12,7 +13,10 @@ void main() {
     late Database db;
 
     setUp(() async {
-      db = await databaseFactory.openDatabase(inMemoryDatabasePath);
+      db = await databaseFactory.openDatabase(
+        inMemoryDatabasePath,
+        options: OpenDatabaseOptions(singleInstance: false),
+      );
       // Construct v1 schema
       await db.execute('''
         CREATE TABLE transactions (
@@ -49,7 +53,9 @@ void main() {
       await db.close();
     });
 
-    test('v1 to v2 migration preserves existing transactions and adds user_id, updated_at, deleted', () async {
+    test(
+        'v1 to v2 migration preserves existing transactions and adds user_id, updated_at, deleted',
+        () async {
       // 1. Seed existing transactions in v1
       await db.insert('transactions', {
         'id': 'txn_v1_001',
@@ -82,19 +88,10 @@ void main() {
         'bank_format': 'HDFC',
       });
 
-      // 2. Perform v2 upgrade migration
-      await db.execute('ALTER TABLE transactions ADD COLUMN user_id TEXT;');
-      await db.execute('ALTER TABLE transactions ADD COLUMN updated_at TEXT;');
-      await db.execute('ALTER TABLE transactions ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;');
-      await db.execute("UPDATE transactions SET updated_at = date || 'T00:00:00.000Z', deleted = 0 WHERE updated_at IS NULL;");
-      await db.execute('''
-        CREATE TABLE IF NOT EXISTS sync_meta (
-          key TEXT PRIMARY KEY,
-          value TEXT NOT NULL
-        );
-      ''');
+      // 2. Perform v1 -> v6 upgrade migration using DatabaseService.upgradeSchema
+      await DatabaseService.upgradeSchema(db, 1, 6);
 
-      // 3. Verify data preservation
+      // 3. Verify data preservation and explicit local_profile ownership
       final rows = await db.query('transactions', orderBy: 'date ASC');
       expect(rows.length, 2);
 
@@ -103,64 +100,106 @@ void main() {
       expect(first['clean_merchant_name'], 'Swiggy');
       expect(first['amount'], 45000);
       expect(first['deleted'], 0);
+      expect(first['sync_enabled'], 0);
       expect(first['updated_at'], '2026-10-15T00:00:00.000Z');
-      expect(first['user_id'], isNull);
+      expect(first['user_id'], DatabaseService.localProfileId);
 
       final second = rows[1];
       expect(second['id'], 'txn_v1_002');
       expect(second['clean_merchant_name'], 'Employer Payroll');
       expect(second['amount'], 1200000);
       expect(second['deleted'], 0);
+      expect(second['sync_enabled'], 0);
       expect(second['updated_at'], '2026-10-16T00:00:00.000Z');
-      expect(second['user_id'], isNull);
+      expect(second['user_id'], DatabaseService.localProfileId);
     });
 
-    test('Stamping user_id on unassigned rows preserves existing data and marks for sync', () async {
-      // Seed v2 schema with unassigned rows (e.g. offline guest mode)
-      await db.execute('ALTER TABLE transactions ADD COLUMN user_id TEXT;');
-      await db.execute('ALTER TABLE transactions ADD COLUMN updated_at TEXT;');
-      await db.execute('ALTER TABLE transactions ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;');
+    test(
+        'A4: Authenticated accounts never access local_profile rows unless explicitly imported',
+        () async {
+      await DatabaseService.upgradeSchema(db, 1, 6);
+      final dbService = DatabaseService.withDatabase(db);
 
-      await db.insert('transactions', {
-        'id': 'txn_offline_1',
-        'date': '2026-10-20',
-        'amount': 32000,
-        'direction': 'debit',
-        'raw_description': 'BLINKIT/GROCERIES',
-        'clean_merchant_name': 'Blinkit',
-        'category_name': 'Groceries',
-        'confidence': 0.95,
-        'review_status': 'confirmed',
-        'hash': 'hash_blinkit_1',
-        'deleted': 0,
-        'updated_at': '2026-10-20T10:00:00.000Z',
-      });
+      const accountA = 'user_sibling_alpha_111';
+      const accountB = 'user_sibling_beta_222';
 
-      const siblingA = 'user_sibling_alpha_111';
-      final stampTime = DateTime.now().toUtc().toIso8601String();
-
-      // Stamp user_id on unassigned local transactions
-      await db.update(
-        'transactions',
-        {
-          'user_id': siblingA,
-          'updated_at': stampTime,
-        },
-        where: 'user_id IS NULL OR user_id = ""',
+      // Insert unassigned / local-profile transaction (signed out)
+      await dbService.insertTransaction(
+        TransactionModel(
+          id: 'txn_local_1',
+          date: '2026-10-20',
+          amount: 32000,
+          direction: 'debit',
+          rawDescription: 'BLINKIT/GROCERIES',
+          cleanMerchantName: 'Blinkit',
+          categoryName: 'Groceries',
+          confidence: 0.95,
+          reviewStatus: 'confirmed',
+          hash: 'hash_blinkit_1',
+        ),
       );
 
-      final rows = await db.query('transactions', where: 'id = ?', whereArgs: ['txn_offline_1']);
-      expect(rows.first['user_id'], siblingA);
-      expect(rows.first['clean_merchant_name'], 'Blinkit');
-      expect(rows.first['amount'], 32000);
-      expect(rows.first['updated_at'], stampTime);
+      // Insert Account A and Account B transactions
+      await dbService.insertTransaction(
+        TransactionModel(
+          id: 'txn_acct_a',
+          date: '2026-10-21',
+          amount: 50000,
+          direction: 'debit',
+          rawDescription: 'SWIGGY/A',
+          cleanMerchantName: 'Swiggy A',
+          categoryName: 'Food & Dining',
+          hash: 'hash_acct_a',
+        ),
+        userId: accountA,
+      );
+      await dbService.insertTransaction(
+        TransactionModel(
+          id: 'txn_acct_b',
+          date: '2026-10-21',
+          amount: 80000,
+          direction: 'debit',
+          rawDescription: 'ZOMATO/B',
+          cleanMerchantName: 'Zomato B',
+          categoryName: 'Food & Dining',
+          hash: 'hash_acct_b',
+        ),
+        userId: accountB,
+      );
+
+      // Neither Account A nor Account B sees local_profile or the other's records
+      final aRows = await dbService.getAllTransactions(userId: accountA);
+      expect(aRows.map((t) => t.id).toList(), ['txn_acct_a']);
+
+      final bRows = await dbService.getAllTransactions(userId: accountB);
+      expect(bRows.map((t) => t.id).toList(), ['txn_acct_b']);
+
+      // Signed-out local profile sees ONLY local_profile records
+      final localRows = await dbService.getAllTransactions(userId: null);
+      expect(localRows.map((t) => t.id).toList(), ['txn_local_1']);
+      expect(localRows.first.userId, DatabaseService.localProfileId);
+
+      // Explicit user opt-in transfers local-profile rows ONLY to chosen account
+      final moved = await dbService.transferLocalProfileToUser(accountA);
+      expect(moved, 1);
+
+      expect(
+          (await dbService.getAllTransactions(userId: accountA))
+              .map((t) => t.id)
+              .toSet(),
+          {'txn_acct_a', 'txn_local_1'});
+      expect(
+          (await dbService.getAllTransactions(userId: accountB))
+              .map((t) => t.id)
+              .toList(),
+          ['txn_acct_b']);
+      expect(await dbService.getAllTransactions(userId: null), isEmpty);
     });
 
-    test('Multi-user isolation: User A queries never return User B transactions', () async {
-      // Setup v2 schema
-      await db.execute('ALTER TABLE transactions ADD COLUMN user_id TEXT;');
-      await db.execute('ALTER TABLE transactions ADD COLUMN updated_at TEXT;');
-      await db.execute('ALTER TABLE transactions ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;');
+    test(
+        'Multi-user isolation: User A queries never return User B transactions',
+        () async {
+      await DatabaseService.upgradeSchema(db, 1, 6);
 
       const siblingA = 'sibling_alpha_uuid';
       const siblingB = 'sibling_beta_uuid';
@@ -234,8 +273,80 @@ void main() {
       expect(resultsB.length, 1);
       expect(resultsB.first['id'], 'txn_b_1');
       expect(resultsB.first['user_id'], siblingB);
-      expect(resultsB.any((r) => r['id'] == 'txn_a_1' || r['id'] == 'txn_a_2'), isFalse);
+      expect(resultsB.any((r) => r['id'] == 'txn_a_1' || r['id'] == 'txn_a_2'),
+          isFalse);
+    });
+
+    test(
+        'A3: v3 to v4 migration preserves auto distinctly, normalizes legacy statuses, and adds CHECK constraint',
+        () async {
+      // Upgrade empty v1 table to v3 (before CHECK constraint existed)
+      await DatabaseService.upgradeSchema(db, 1, 3);
+
+      Future<void> seedV3(String id, String status, String hash) async {
+        await db.insert('transactions', {
+          'id': id,
+          'date': '2026-10-10',
+          'amount': 10000,
+          'direction': 'debit',
+          'raw_description': 'DESC',
+          'clean_merchant_name': 'Merchant',
+          'category_name': 'Other',
+          'confidence': 0.9,
+          'review_status': status,
+          'hash': hash,
+          'updated_at': '2026-10-10T00:00:00.000Z',
+          'deleted': 0,
+          'sync_enabled': 1,
+        });
+      }
+
+      await seedV3('t_auto', 'auto', 'h1');
+      await seedV3('t_conf', 'confirmed', 'h2');
+      await seedV3('t_rev', 'needs_review', 'h3');
+      await seedV3('t_flag', 'flagged', 'h4');
+      await seedV3('t_legacy_auto', 'auto_categorized', 'h5');
+      await seedV3('t_legacy_conf', 'verified', 'h6');
+      await seedV3('t_legacy_pend', 'pending', 'h7');
+      await seedV3('t_unknown', 'mystery_status', 'h8');
+
+      await DatabaseService.upgradeSchema(db, 3, 4);
+
+      Future<String> statusOf(String id) async {
+        final rows =
+            await db.query('transactions', where: 'id = ?', whereArgs: [id]);
+        return rows.first['review_status'] as String;
+      }
+
+      expect(await statusOf('t_auto'),
+          'auto'); // MUST NOT convert auto -> confirmed
+      expect(await statusOf('t_conf'), 'confirmed');
+      expect(await statusOf('t_rev'), 'needs_review');
+      expect(await statusOf('t_flag'), 'flagged');
+      expect(await statusOf('t_legacy_auto'), 'auto');
+      expect(await statusOf('t_legacy_conf'), 'confirmed');
+      expect(await statusOf('t_legacy_pend'), 'needs_review');
+      expect(await statusOf('t_unknown'), 'needs_review');
+
+      // SQLite CHECK constraint must now reject raw invalid status writes
+      await expectLater(
+        db.insert('transactions', {
+          'id': 't_bad_raw',
+          'date': '2026-10-10',
+          'amount': 10000,
+          'direction': 'debit',
+          'raw_description': 'DESC',
+          'clean_merchant_name': 'Merchant',
+          'category_name': 'Other',
+          'confidence': 0.9,
+          'review_status': 'invalid_status',
+          'hash': 'h_bad',
+          'updated_at': '2026-10-10T00:00:00.000Z',
+          'deleted': 0,
+          'sync_enabled': 1,
+        }),
+        throwsA(isA<DatabaseException>()),
+      );
     });
   });
 }
-

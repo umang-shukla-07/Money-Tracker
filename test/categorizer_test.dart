@@ -51,6 +51,7 @@ void main() {
         direction: 'credit',
       );
       expect(res.categoryName, equals('Salary & Income'));
+      expect(res.categoryId, equals('cat_income'));
       expect(res.confidence, equals(0.99));
       expect(res.reviewStatus, equals('auto'));
     });
@@ -88,4 +89,3 @@ void main() {
     });
   });
 }
-

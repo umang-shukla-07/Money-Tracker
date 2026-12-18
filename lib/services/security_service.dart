@@ -82,7 +82,10 @@ class SecurityService {
   Future<bool> hasSupabaseCredentials() async {
     final url = await getSupabaseUrl();
     final anonKey = await getSupabaseAnonKey();
-    return url != null && url.isNotEmpty && anonKey != null && anonKey.isNotEmpty;
+    return url != null &&
+        url.isNotEmpty &&
+        anonKey != null &&
+        anonKey.isNotEmpty;
   }
 
   // Session caching
@@ -129,7 +132,8 @@ class SecurityService {
   }
 
   Future<void> setBiometricsEnabled(bool enabled) async {
-    await _storage.write(key: _keyBiometrics, value: enabled ? 'true' : 'false');
+    await _storage.write(
+        key: _keyBiometrics, value: enabled ? 'true' : 'false');
   }
 
   Future<bool> canCheckBiometrics() async {

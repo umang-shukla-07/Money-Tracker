@@ -88,4 +88,3 @@ Respond with ONLY the exact category name.
     }
   }
 }
-

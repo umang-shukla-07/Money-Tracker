@@ -7,7 +7,8 @@ void main() {
       expect(IndianNumberParser.parseToPaise('2,15,000.50'), equals(21500050));
       expect(IndianNumberParser.parseToPaise('1,45,210.00'), equals(14521000));
       expect(IndianNumberParser.parseToPaise('12,500.00'), equals(1250000));
-      expect(IndianNumberParser.parseToPaise('1,00,00,000'), equals(1000000000));
+      expect(
+          IndianNumberParser.parseToPaise('1,00,00,000'), equals(1000000000));
     });
 
     test('strips Indian rupee symbols, Rs, INR, and Dr/Cr suffixes', () {
@@ -73,37 +74,44 @@ void main() {
 
     test('extracts clean merchant from POS card swipe narrations', () {
       final raw = 'POS 421456XXXXXX1234 STARBUCKS BANGALORE IN';
-      expect(MerchantExtractor.extractCleanMerchant(raw), equals('Starbucks Bangalore'));
+      expect(MerchantExtractor.extractCleanMerchant(raw),
+          equals('Starbucks Bangalore'));
     });
 
     test('extracts clean merchant from ACH / SIP mandates', () {
       final raw = 'ACH Dr-ZERODHA BROKING-MUTUAL FUND SIP 12345';
-      expect(MerchantExtractor.extractCleanMerchant(raw), equals('Zerodha Broking-mutual Fund Sip'));
+      expect(MerchantExtractor.extractCleanMerchant(raw),
+          equals('Zerodha Broking-mutual Fund Sip'));
     });
 
     test('extracts clean recipient/sender from NEFT transfers', () {
       final raw = 'NEFT-CR-AXIS000123-AMIT SHARMA-REFUND';
-      expect(MerchantExtractor.extractCleanMerchant(raw), equals('Amit Sharma'));
+      expect(
+          MerchantExtractor.extractCleanMerchant(raw), equals('Amit Sharma'));
     });
 
     test('extracts clean merchant from IMPS transfers', () {
       final raw = 'IMPS/P2A/429102918/RAHUL VERMA/HDFC';
-      expect(MerchantExtractor.extractCleanMerchant(raw), equals('Rahul Verma'));
+      expect(
+          MerchantExtractor.extractCleanMerchant(raw), equals('Rahul Verma'));
     });
 
     test('extracts clean location from ATM withdrawals', () {
       final raw = 'ATM-WDL-HDFC-INDIRANAGAR';
-      expect(MerchantExtractor.extractCleanMerchant(raw), equals('Atm Hdfc Indiranagar'));
+      expect(MerchantExtractor.extractCleanMerchant(raw),
+          equals('Atm Hdfc Indiranagar'));
     });
 
     test('extracts clean utility from BillDesk narration', () {
       final raw = 'BILLDESK*BESCOM*ELECTRICITY 492019';
-      expect(MerchantExtractor.extractCleanMerchant(raw), equals('Bescom Electricity'));
+      expect(MerchantExtractor.extractCleanMerchant(raw),
+          equals('Bescom Electricity'));
     });
 
     test('extracts employer from Salary narration', () {
       final raw = 'SALARY CREDIT - OCT 2024 - GOOGLE INDIA PVT LTD';
-      expect(MerchantExtractor.extractCleanMerchant(raw), equals('Google India Pvt Ltd'));
+      expect(MerchantExtractor.extractCleanMerchant(raw),
+          equals('Google India Pvt Ltd'));
     });
   });
 
@@ -138,11 +146,67 @@ void main() {
       );
       expect(hash1, isNot(equals(hash2)));
     });
+
+    test('generates UUID v4 IDs and prefers bank references for fingerprints',
+        () {
+      final uuidRegex = RegExp(
+        r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+      );
+      final id1 = UuidGenerator.v4();
+      final id2 = UuidGenerator.v4();
+      expect(uuidRegex.hasMatch(id1), isTrue);
+      expect(uuidRegex.hasMatch(id2), isTrue);
+      expect(id1, isNot(equals(id2)));
+
+      expect(
+        BankReferenceExtractor.extract(
+          explicitColumnRef: '-',
+          rawDescription: 'UPI/428381928391/Swiggy/swiggy@icici',
+        ),
+        equals('428381928391'),
+      );
+      expect(
+        BankReferenceExtractor.extract(
+          explicitColumnRef: '000000',
+          rawDescription: 'POS STARBUCKS BLR',
+        ),
+        isNull,
+      );
+
+      final fpRefA = DeduplicationService.generateFingerprint(
+        date: '2024-10-03',
+        direction: 'debit',
+        amount: 64250,
+        cleanMerchantName: 'Swiggy',
+        bankReference: '428381928391',
+        rawDescription: 'UPI/428381928391/Swiggy',
+      );
+      final fpRefB = DeduplicationService.generateFingerprint(
+        date: '2024-10-03',
+        direction: 'debit',
+        amount: 64250,
+        cleanMerchantName: 'Swiggy Food',
+        bankReference: '428381928391',
+        rawDescription: 'UPI 428381928391 SWIGGY',
+      );
+      expect(fpRefA, equals(fpRefB));
+
+      final fpOtherRef = DeduplicationService.generateFingerprint(
+        date: '2024-10-03',
+        direction: 'debit',
+        amount: 64250,
+        cleanMerchantName: 'Swiggy',
+        bankReference: '428381999999',
+        rawDescription: 'UPI/428381999999/Swiggy',
+      );
+      expect(fpRefA, isNot(equals(fpOtherRef)));
+    });
   });
 
   group('Bank Adapters Parsing Tests', () {
     test('HDFC Bank adapter parses HDFC statement CSV correctly', () {
-      const hdfcCsv = '''Date,Narration,Chq./Ref.No.,Value Dt,Withdrawal Amt.,Deposit Amt.,Closing Balance
+      const hdfcCsv =
+          '''Date,Narration,Chq./Ref.No.,Value Dt,Withdrawal Amt.,Deposit Amt.,Closing Balance
 01/10/24,SALARY CREDIT - OCT 2024 - GOOGLE INDIA PVT LTD,0001001,01/10/24,,215000.00,285400.50
 02/10/24,ACH Dr-ZERODHA BROKING-MUTUAL FUND SIP 12345,ACH892182,02/10/24,25000.00,,260400.50
 03/10/24,UPI/428381928391/Swiggy/swiggy@icici/Order 92831,428381928391,03/10/24,642.50,,259758.00''';
@@ -172,7 +236,8 @@ void main() {
     });
 
     test('SBI Bank adapter parses SBI statement CSV correctly', () {
-      const sbiCsv = '''Txn Date,Value Date,Description,Ref No./Cheque No.,Debit,Credit,Balance
+      const sbiCsv =
+          '''Txn Date,Value Date,Description,Ref No./Cheque No.,Debit,Credit,Balance
 15-09-2024,15-09-2024,UPI/CR/429102918291/Zomato Ltd/HDFC/Dinner,429102918291,890.00,,1,45,210.00
 16-09-2024,16-09-2024,ACH Dr-HDFC LIFE-INSURANCE PREMIUM,ACH918273,12,500.00,,1,32,710.00
 18-09-2024,18-09-2024,INT.PD:01-07-2024 to 30-09-2024,INT99281,,1,420.00,1,32,952.00''';
@@ -192,7 +257,8 @@ void main() {
     });
 
     test('ICICI Bank adapter parses ICICI statement CSV correctly', () {
-      const iciciCsv = '''Transaction Date,Transaction Remarks,Withdrawal Amount (INR ),Deposit Amount (INR ),Balance (INR )
+      const iciciCsv =
+          '''Transaction Date,Transaction Remarks,Withdrawal Amount (INR ),Deposit Amount (INR ),Balance (INR )
 04/10/2024,POS 421456XXXXXX1234 STARBUCKS BANGALORE IN,420.00,,259338.00
 08/10/2024,PAYU*NETFLIX*ENTERTAINMENT,649.00,,250459.00''';
 
@@ -227,7 +293,8 @@ void main() {
     });
 
     test('Generic Bank adapter parses custom column mapped CSV', () {
-      const genericCsv = '''Transaction_Date,Details,Spent,Received,Account_Balance
+      const genericCsv =
+          '''Transaction_Date,Details,Spent,Received,Account_Balance
 2024-08-10,Cult.fit Annual Membership Renewal,14999.00,,95000.00
 2024-08-12,Freelance Consulting UI Design,,45000.00,140000.00''';
 

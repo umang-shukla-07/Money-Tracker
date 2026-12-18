@@ -39,4 +39,3 @@ class LedgerLensApp extends StatelessWidget {
     );
   }
 }
-

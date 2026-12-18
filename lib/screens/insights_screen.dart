@@ -10,7 +10,8 @@ class InsightsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final finance = context.watch<FinanceProvider>();
-    final inrFormat = NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 0);
+    final inrFormat =
+        NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 0);
 
     return Scaffold(
       appBar: AppBar(
@@ -41,10 +42,14 @@ class InsightsScreen extends StatelessWidget {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        _WeekBar(week: 'Week 1', heightRatio: 0.45, amount: '₹12k'),
-                        _WeekBar(week: 'Week 2', heightRatio: 0.85, amount: '₹25k'),
-                        _WeekBar(week: 'Week 3', heightRatio: 0.35, amount: '₹8k'),
-                        _WeekBar(week: 'Week 4', heightRatio: 0.20, amount: '₹4k'),
+                        _WeekBar(
+                            week: 'Week 1', heightRatio: 0.45, amount: '₹12k'),
+                        _WeekBar(
+                            week: 'Week 2', heightRatio: 0.85, amount: '₹25k'),
+                        _WeekBar(
+                            week: 'Week 3', heightRatio: 0.35, amount: '₹8k'),
+                        _WeekBar(
+                            week: 'Week 4', heightRatio: 0.20, amount: '₹4k'),
                       ],
                     ),
                   ),
@@ -64,7 +69,8 @@ class InsightsScreen extends StatelessWidget {
                 children: [
                   const Row(
                     children: [
-                      Icon(Icons.auto_awesome, size: 16, color: AppTheme.primary),
+                      Icon(Icons.auto_awesome,
+                          size: 16, color: AppTheme.primary),
                       SizedBox(width: 8),
                       Text(
                         'AI FINANCIAL INSIGHTS',
@@ -169,7 +175,11 @@ class _WeekBar extends StatelessWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.end,
         children: [
-          Text(amount, style: const TextStyle(fontSize: 10, fontFamily: 'monospace', color: AppTheme.textMuted)),
+          Text(amount,
+              style: const TextStyle(
+                  fontSize: 10,
+                  fontFamily: 'monospace',
+                  color: AppTheme.textMuted)),
           const SizedBox(height: 4),
           FractionallySizedBox(
             heightFactor: heightRatio,
@@ -177,12 +187,14 @@ class _WeekBar extends StatelessWidget {
               margin: const EdgeInsets.symmetric(horizontal: 10),
               decoration: BoxDecoration(
                 color: AppTheme.primary,
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
+                borderRadius:
+                    const BorderRadius.vertical(top: Radius.circular(6)),
               ),
             ),
           ),
           const SizedBox(height: 6),
-          Text(week, style: const TextStyle(fontSize: 10, color: AppTheme.textFaint)),
+          Text(week,
+              style: const TextStyle(fontSize: 10, color: AppTheme.textFaint)),
         ],
       ),
     );
@@ -211,11 +223,14 @@ class _InsightItem extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(title, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+              Text(title,
+                  style: const TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.bold)),
               const SizedBox(height: 2),
               Text(
                 description,
-                style: const TextStyle(fontSize: 11, color: AppTheme.textMuted, height: 1.4),
+                style: const TextStyle(
+                    fontSize: 11, color: AppTheme.textMuted, height: 1.4),
               ),
             ],
           ),
@@ -224,4 +239,3 @@ class _InsightItem extends StatelessWidget {
     );
   }
 }
-

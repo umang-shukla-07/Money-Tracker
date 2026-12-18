@@ -39,8 +39,10 @@ CREATE TABLE IF NOT EXISTS transactions (
     category_name TEXT NOT NULL,
     category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
     confidence DOUBLE PRECISION NOT NULL DEFAULT 1.0,
-    review_status TEXT NOT NULL DEFAULT 'confirmed' CHECK (review_status IN ('confirmed', 'needs_review', 'flagged')),
+    review_status TEXT NOT NULL DEFAULT 'auto' CHECK (review_status IN ('auto', 'confirmed', 'needs_review', 'flagged')),
     hash TEXT NOT NULL,
+    fingerprint TEXT,
+    bank_reference TEXT,
     balance BIGINT,
     bank_format TEXT,
     notes TEXT,
@@ -56,6 +58,12 @@ CREATE INDEX IF NOT EXISTS idx_transactions_user_updated
 CREATE INDEX IF NOT EXISTS idx_transactions_user_hash 
     ON transactions(user_id, hash);
 
+CREATE INDEX IF NOT EXISTS idx_transactions_user_fingerprint
+    ON transactions(user_id, fingerprint);
+
+CREATE INDEX IF NOT EXISTS idx_transactions_user_bank_ref
+    ON transactions(user_id, bank_reference);
+
 CREATE INDEX IF NOT EXISTS idx_transactions_user_date 
     ON transactions(user_id, date DESC);
 
@@ -66,16 +74,16 @@ ALTER TABLE transactions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE categories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE merchant_rules ENABLE ROW LEVEL SECURITY;
 
--- Transactions Policies
+-- Transactions Policies (Strict per-user isolation)
 DROP POLICY IF EXISTS "User transactions isolation" ON transactions;
 CREATE POLICY "User transactions isolation"
     ON transactions
     FOR ALL
     TO authenticated
-    USING (auth.uid() = user_id)
-    WITH CHECK (auth.uid() = user_id);
+    USING (user_id IS NOT NULL AND auth.uid() = user_id)
+    WITH CHECK (user_id IS NOT NULL AND auth.uid() = user_id);
 
--- Categories Policies (System defaults readable by all authenticated users, custom scoped to user)
+-- Categories Policies (System defaults readable by authenticated users, mutations strictly scoped to owner)
 DROP POLICY IF EXISTS "Read categories policy" ON categories;
 CREATE POLICY "Read categories policy"
     ON categories
@@ -88,10 +96,10 @@ CREATE POLICY "Manage user categories"
     ON categories
     FOR ALL
     TO authenticated
-    USING (auth.uid() = user_id)
-    WITH CHECK (auth.uid() = user_id);
+    USING (user_id IS NOT NULL AND auth.uid() = user_id)
+    WITH CHECK (user_id IS NOT NULL AND auth.uid() = user_id);
 
--- Merchant Rules Policies
+-- Merchant Rules Policies (System defaults readable by authenticated users, mutations strictly scoped to owner)
 DROP POLICY IF EXISTS "Read merchant rules policy" ON merchant_rules;
 CREATE POLICY "Read merchant rules policy"
     ON merchant_rules
@@ -104,8 +112,8 @@ CREATE POLICY "Manage user merchant rules"
     ON merchant_rules
     FOR ALL
     TO authenticated
-    USING (auth.uid() = user_id)
-    WITH CHECK (auth.uid() = user_id);
+    USING (user_id IS NOT NULL AND auth.uid() = user_id)
+    WITH CHECK (user_id IS NOT NULL AND auth.uid() = user_id);
 
 -- 6. SYSTEM DEFAULT CATEGORIES SEED DATA
 INSERT INTO categories (id, name, icon, color, is_system, description)
@@ -118,7 +126,7 @@ VALUES
     ('cat_investments', 'Investments & SIP', 'trending_up', '#70C1B3', true, 'Mutual fund SIPs (Zerodha, Groww), stocks, PPF'),
     ('cat_entertainment', 'Entertainment', 'movie', '#247BA0', true, 'OTT subscriptions (Netflix, Spotify, Prime), movies'),
     ('cat_travel', 'Travel', 'flight', '#E0A96D', true, 'Flights, trains (IRCTC), hotels, vacations'),
-    ('cat_salary', 'Salary & Income', 'account_balance_wallet', '#00F0FF', true, 'Monthly payroll, freelance earnings, interest credits'),
+    ('cat_income', 'Salary & Income', 'account_balance_wallet', '#00F0FF', true, 'Monthly payroll, freelance earnings, interest credits'),
     ('cat_other', 'Other', 'more_horiz', '#A0AEC0', true, 'Unclassified and miscellaneous transactions')
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 

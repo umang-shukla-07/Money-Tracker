@@ -18,36 +18,121 @@ class CategorizerService {
   // Keyword rules table for Indian banking
   static final Map<String, List<String>> _categoryKeywords = {
     'Food & Dining': [
-      'swiggy', 'zomato', 'blinkit', 'zepto', 'starbucks', 'mcdonalds',
-      'dominos', 'kfc', 'cafe', 'restaurant', 'food', 'bakery', 'pizzahut',
-      'subway', 'chai', 'coffee', 'barbeque', 'haldiram'
+      'swiggy',
+      'zomato',
+      'blinkit',
+      'zepto',
+      'starbucks',
+      'mcdonalds',
+      'dominos',
+      'kfc',
+      'cafe',
+      'restaurant',
+      'food',
+      'bakery',
+      'pizzahut',
+      'subway',
+      'chai',
+      'coffee',
+      'barbeque',
+      'haldiram'
     ],
     'Shopping': [
-      'amazon', 'flipkart', 'myntra', 'nykaa', 'ajio', 'tata cliq',
-      'zara', 'h&m', 'decathlon', 'reliancedigital', 'croma', 'ikea',
-      'marks and spencer', 'lifestyle', 'westside', 'uniqlo'
+      'amazon',
+      'flipkart',
+      'myntra',
+      'nykaa',
+      'ajio',
+      'tata cliq',
+      'zara',
+      'h&m',
+      'decathlon',
+      'reliancedigital',
+      'croma',
+      'ikea',
+      'marks and spencer',
+      'lifestyle',
+      'westside',
+      'uniqlo'
     ],
     'Investments & SIP': [
-      'zerodha', 'groww', 'mutual fund', 'sip', 'upstox', 'angelone',
-      'kuvera', 'camsonline', 'kfintech', 'uti', 'sbi mutual', 'hdfc mutual',
-      'icici pru mutual', 'parag parikh', 'mirae asset', 'nippon', 'ppfas'
+      'zerodha',
+      'groww',
+      'mutual fund',
+      'sip',
+      'upstox',
+      'angelone',
+      'kuvera',
+      'camsonline',
+      'kfintech',
+      'uti',
+      'sbi mutual',
+      'hdfc mutual',
+      'icici pru mutual',
+      'parag parikh',
+      'mirae asset',
+      'nippon',
+      'ppfas'
     ],
     'Transport & Fuel': [
-      'uber', 'ola', 'rapido', 'namma yatri', 'irctc', 'indigo', 'air india',
-      'hpcl', 'bpcl', 'iocl', 'petrol', 'fuel', 'fastag', 'metro', 'shell'
+      'uber',
+      'ola',
+      'rapido',
+      'namma yatri',
+      'irctc',
+      'indigo',
+      'air india',
+      'hpcl',
+      'bpcl',
+      'iocl',
+      'petrol',
+      'fuel',
+      'fastag',
+      'metro',
+      'shell'
     ],
     'Bills & Utilities': [
-      'bescom', 'tneb', 'mseb', 'electricity', 'airtel', 'jio', 'vi',
-      'tatasky', 'tata play', 'billdesk', 'broadband', 'act fibernet',
-      'water board', 'gas', 'indane', 'bharatgas', 'hpgas'
+      'bescom',
+      'tneb',
+      'mseb',
+      'electricity',
+      'airtel',
+      'jio',
+      'vi',
+      'tatasky',
+      'tata play',
+      'billdesk',
+      'broadband',
+      'act fibernet',
+      'water board',
+      'gas',
+      'indane',
+      'bharatgas',
+      'hpgas'
     ],
     'Entertainment': [
-      'netflix', 'spotify', 'prime video', 'youtube', 'hotstar', 'disney',
-      'bookmyshow', 'pvr', 'inox', 'apple.com/bill', 'audible', 'steam'
+      'netflix',
+      'spotify',
+      'prime video',
+      'youtube',
+      'hotstar',
+      'disney',
+      'bookmyshow',
+      'pvr',
+      'inox',
+      'apple.com/bill',
+      'audible',
+      'steam'
     ],
     'Salary & Income': [
-      'salary credit', 'salary', 'payroll', 'consulting', 'interest paid',
-      'dividend', 'refund', 'reimbursement'
+      'salary credit',
+      'salary',
+      'payroll',
+      'consulting',
+      'interest paid',
+      'dividend',
+      'refund',
+      'reimbursement'
     ],
   };
 
@@ -134,15 +219,22 @@ class CategorizerService {
 
   static String _getCategoryId(String name) {
     switch (name) {
-      case 'Food & Dining': return 'cat_food';
-      case 'Shopping': return 'cat_shopping';
-      case 'Investments & SIP': return 'cat_investments';
-      case 'Transport & Fuel': return 'cat_transport';
-      case 'Bills & Utilities': return 'cat_bills';
-      case 'Entertainment': return 'cat_entertainment';
-      case 'Salary & Income': return 'cat_income';
-      default: return 'cat_other';
+      case 'Food & Dining':
+        return 'cat_food';
+      case 'Shopping':
+        return 'cat_shopping';
+      case 'Investments & SIP':
+        return 'cat_investments';
+      case 'Transport & Fuel':
+        return 'cat_transport';
+      case 'Bills & Utilities':
+        return 'cat_bills';
+      case 'Entertainment':
+        return 'cat_entertainment';
+      case 'Salary & Income':
+        return 'cat_income';
+      default:
+        return 'cat_other';
     }
   }
 }
-

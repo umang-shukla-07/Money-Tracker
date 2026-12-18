@@ -5,7 +5,9 @@ import 'package:ledgerlens/services/query_engine.dart';
 
 void main() {
   group('Security & Fallback Unit Tests', () {
-    test('Zero hardcoded keys: Rules-only categorization works 100% offline without API key', () {
+    test(
+        'Zero hardcoded keys: Rules-only categorization works 100% offline without API key',
+        () {
       final res = CategorizerService.categorize(
         cleanMerchant: 'Zomato Ltd',
         rawDescription: 'UPI/CR/429102918291/Zomato Ltd',
@@ -16,7 +18,9 @@ void main() {
       expect(res.reviewStatus, equals('auto'));
     });
 
-    test('Zero hardcoded keys: Local QueryEngine works 100% offline without API key', () {
+    test(
+        'Zero hardcoded keys: Local QueryEngine works 100% offline without API key',
+        () {
       final txns = [
         TransactionModel(
           id: '1',
@@ -30,7 +34,8 @@ void main() {
         ),
       ];
 
-      final queryResult = QueryEngine.executeQuery('Did I receive salary?', txns);
+      final queryResult =
+          QueryEngine.executeQuery('Did I receive salary?', txns);
       expect(queryResult.answer, contains('Google India'));
       expect(queryResult.totalAmount, equals(215000.0));
     });
@@ -46,4 +51,3 @@ void main() {
     });
   });
 }
-

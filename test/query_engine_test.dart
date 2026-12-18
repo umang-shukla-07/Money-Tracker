@@ -66,21 +66,24 @@ void main() {
     });
 
     test('Answers dining & coffee queries with aggregated total', () {
-      final res = QueryEngine.executeQuery('How much did I spend on dining and coffee?', sampleTxns);
+      final res = QueryEngine.executeQuery(
+          'How much did I spend on dining and coffee?', sampleTxns);
       expect(res.totalAmount, equals(1062.50));
       expect(res.answer, contains('₹1,062.50'));
       expect(res.matchedTransactions.length, equals(2));
     });
 
     test('Answers SIP & investment queries', () {
-      final res = QueryEngine.executeQuery('How much did I invest in SIPs?', sampleTxns);
+      final res = QueryEngine.executeQuery(
+          'How much did I invest in SIPs?', sampleTxns);
       expect(res.totalAmount, equals(25000.0));
       expect(res.answer, contains('₹25,000.00'));
       expect(res.matchedTransactions.length, equals(1));
     });
 
     test('Answers utility and bill queries', () {
-      final res = QueryEngine.executeQuery('What was my electricity bill?', sampleTxns);
+      final res =
+          QueryEngine.executeQuery('What was my electricity bill?', sampleTxns);
       expect(res.totalAmount, equals(2850.0));
       expect(res.answer, contains('₹2,850.00'));
       expect(res.matchedTransactions.length, equals(1));
@@ -93,17 +96,19 @@ void main() {
     });
 
     test('Answers net savings and cashflow queries', () {
-      final res = QueryEngine.executeQuery('What is my total savings and cashflow?', sampleTxns);
+      final res = QueryEngine.executeQuery(
+          'What is my total savings and cashflow?', sampleTxns);
       // Income: 215000, Expense: 25000 + 642.50 + 420 + 2850 = 28912.50 -> Net: 186087.50
       expect(res.totalAmount, equals(186087.50));
       expect(res.answer, contains('1,86,087.50'));
     });
 
     test('Handles unknown query gracefully', () {
-      final res = QueryEngine.executeQuery('How much did I spend on jet skis?', sampleTxns);
-      expect(res.answer, contains("I couldn't find any transactions related to"));
+      final res = QueryEngine.executeQuery(
+          'How much did I spend on jet skis?', sampleTxns);
+      expect(
+          res.answer, contains("I couldn't find any transactions related to"));
       expect(res.totalAmount, isNull);
     });
   });
 }
-

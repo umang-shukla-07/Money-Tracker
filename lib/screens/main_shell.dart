@@ -144,12 +144,15 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppTheme.primary,
                     foregroundColor: Colors.black,
-                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 24, vertical: 12),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
                   ),
                   onPressed: _authenticate,
                   icon: const Icon(Icons.fingerprint, size: 20),
-                  label: const Text('Unlock with Biometrics', style: TextStyle(fontWeight: FontWeight.bold)),
+                  label: const Text('Unlock with Biometrics',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
                 ),
               ],
             ),

@@ -13,6 +13,20 @@ subprojects {
     project.evaluationDependsOn(":app")
 }
 
+subprojects { subproject ->
+    subproject.plugins.withId("com.android.library") {
+        def androidExt = subproject.extensions.findByName("android")
+        if (androidExt != null) {
+            def flutterProps = new Expando()
+            flutterProps.compileSdkVersion = 36
+            flutterProps.minSdkVersion = 23
+            flutterProps.targetSdkVersion = 36
+            flutterProps.ndkVersion = "25.1.8937393"
+            androidExt.extensions.add("flutter", flutterProps)
+        }
+    }
+}
+
 tasks.register("clean", Delete) {
     delete rootProject.buildDir
 }

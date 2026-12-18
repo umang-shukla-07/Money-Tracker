@@ -43,7 +43,8 @@ class ReviewScreen extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.check_circle_outline, size: 48, color: AppTheme.primary),
+                  Icon(Icons.check_circle_outline,
+                      size: 48, color: AppTheme.primary),
                   SizedBox(height: 12),
                   Text(
                     'Review queue is empty!',
@@ -63,14 +64,16 @@ class ReviewScreen extends StatelessWidget {
               separatorBuilder: (context, index) => const SizedBox(height: 12),
               itemBuilder: (context, index) {
                 final item = queue[index];
-                final confidencePct = (item.confidence * 100).toStringAsFixed(0);
+                final confidencePct =
+                    (item.confidence * 100).toStringAsFixed(0);
 
                 return Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
                     color: AppTheme.surface,
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: AppTheme.warning.withOpacity(0.3)),
+                    border:
+                        Border.all(color: AppTheme.warning.withOpacity(0.3)),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -79,7 +82,8 @@ class ReviewScreen extends StatelessWidget {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 2),
                             decoration: BoxDecoration(
                               color: AppTheme.warning.withOpacity(0.15),
                               borderRadius: BorderRadius.circular(6),
@@ -99,7 +103,9 @@ class ReviewScreen extends StatelessWidget {
                               fontSize: 14,
                               fontFamily: 'monospace',
                               fontWeight: FontWeight.bold,
-                              color: item.isCredit ? AppTheme.income : AppTheme.expense,
+                              color: item.isCredit
+                                  ? AppTheme.income
+                                  : AppTheme.expense,
                             ),
                           ),
                         ],
@@ -107,19 +113,24 @@ class ReviewScreen extends StatelessWidget {
                       const SizedBox(height: 10),
                       Text(
                         item.rawDescription,
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                        style: const TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w600),
                       ),
                       const SizedBox(height: 4),
                       Text(
                         'Date: ${item.date}',
-                        style: const TextStyle(fontSize: 11, color: AppTheme.textFaint),
+                        style: const TextStyle(
+                            fontSize: 11, color: AppTheme.textFaint),
                       ),
                       const SizedBox(height: 12),
                       Row(
                         children: [
-                          const Text('Assigned: ', style: TextStyle(fontSize: 11, color: AppTheme.textMuted)),
+                          const Text('Assigned: ',
+                              style: TextStyle(
+                                  fontSize: 11, color: AppTheme.textMuted)),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 2),
                             decoration: BoxDecoration(
                               color: AppTheme.surfaceSubtle,
                               borderRadius: BorderRadius.circular(6),
@@ -148,18 +159,22 @@ class ReviewScreen extends StatelessWidget {
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(10),
                                 ),
-                                padding: const EdgeInsets.symmetric(vertical: 10),
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 10),
                               ),
                               onPressed: () {
                                 finance.confirmReview(item.id);
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   const SnackBar(
-                                    content: Text('✓ Transaction confirmed & saved!'),
+                                    content: Text(
+                                        '✓ Transaction confirmed & saved!'),
                                     duration: Duration(seconds: 1),
                                   ),
                                 );
                               },
-                              child: const Text('✓ Confirm', style: TextStyle(fontWeight: FontWeight.bold)),
+                              child: const Text('✓ Confirm',
+                                  style:
+                                      TextStyle(fontWeight: FontWeight.bold)),
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -171,9 +186,11 @@ class ReviewScreen extends StatelessWidget {
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(10),
                                 ),
-                                padding: const EdgeInsets.symmetric(vertical: 10),
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 10),
                               ),
-                              onPressed: () => _showCategoryPicker(context, item.id),
+                              onPressed: () =>
+                                  _showCategoryPicker(context, item.id),
                               child: const Text('Change Category'),
                             ),
                           ),
@@ -224,4 +241,3 @@ class ReviewScreen extends StatelessWidget {
     );
   }
 }
-

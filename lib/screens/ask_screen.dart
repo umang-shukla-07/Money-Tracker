@@ -20,6 +20,13 @@ class _ChatMessage {
 
 class _AskScreenState extends State<AskScreen> {
   final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
   final List<_ChatMessage> _messages = [
     _ChatMessage(
       text: 'How much did I spend on dining and coffee this month?',
@@ -39,7 +46,8 @@ class _AskScreenState extends State<AskScreen> {
     if (text.isEmpty) return;
 
     setState(() {
-      _messages.add(_ChatMessage(text: text, isUser: true, time: DateTime.now()));
+      _messages
+          .add(_ChatMessage(text: text, isUser: true, time: DateTime.now()));
       _controller.clear();
     });
 
@@ -85,7 +93,9 @@ class _AskScreenState extends State<AskScreen> {
                 style: TextStyle(
                   fontSize: 10,
                   fontFamily: 'monospace',
-                  color: finance.hasGeminiApiKey ? Colors.purpleAccent : AppTheme.primary,
+                  color: finance.hasGeminiApiKey
+                      ? Colors.purpleAccent
+                      : AppTheme.primary,
                 ),
               ),
             ),
@@ -134,27 +144,36 @@ class _AskScreenState extends State<AskScreen> {
               itemBuilder: (context, index) {
                 final msg = _messages[index];
                 return Align(
-                  alignment: msg.isUser ? Alignment.centerRight : Alignment.centerLeft,
+                  alignment:
+                      msg.isUser ? Alignment.centerRight : Alignment.centerLeft,
                   child: Container(
                     margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 10),
                     constraints: BoxConstraints(
                       maxWidth: MediaQuery.of(context).size.width * 0.8,
                     ),
                     decoration: BoxDecoration(
                       color: msg.isUser ? AppTheme.primary : AppTheme.surface,
                       borderRadius: BorderRadius.circular(16).copyWith(
-                        bottomRight: msg.isUser ? const Radius.circular(2) : const Radius.circular(16),
-                        bottomLeft: msg.isUser ? const Radius.circular(16) : const Radius.circular(2),
+                        bottomRight: msg.isUser
+                            ? const Radius.circular(2)
+                            : const Radius.circular(16),
+                        bottomLeft: msg.isUser
+                            ? const Radius.circular(16)
+                            : const Radius.circular(2),
                       ),
-                      border: msg.isUser ? null : Border.all(color: AppTheme.border),
+                      border: msg.isUser
+                          ? null
+                          : Border.all(color: AppTheme.border),
                     ),
                     child: Text(
                       msg.text,
                       style: TextStyle(
                         fontSize: 12.5,
                         color: msg.isUser ? Colors.black : AppTheme.textPrimary,
-                        fontWeight: msg.isUser ? FontWeight.w600 : FontWeight.normal,
+                        fontWeight:
+                            msg.isUser ? FontWeight.w600 : FontWeight.normal,
                         height: 1.4,
                       ),
                     ),
@@ -180,8 +199,10 @@ class _AskScreenState extends State<AskScreen> {
                       style: const TextStyle(fontSize: 13),
                       decoration: InputDecoration(
                         hintText: 'Ask about your transactions...',
-                        hintStyle: const TextStyle(fontSize: 13, color: AppTheme.textFaint),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        hintStyle: const TextStyle(
+                            fontSize: 13, color: AppTheme.textFaint),
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 10),
                         filled: true,
                         fillColor: AppTheme.background,
                         border: OutlineInputBorder(
@@ -205,7 +226,8 @@ class _AskScreenState extends State<AskScreen> {
                     style: IconButton.styleFrom(
                       backgroundColor: AppTheme.primary,
                       foregroundColor: Colors.black,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12)),
                     ),
                     icon: const Icon(Icons.arrow_upward, size: 20),
                     onPressed: () => _sendMessage(),
@@ -229,7 +251,8 @@ class _SuggestionChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ActionChip(
-      label: Text(label, style: const TextStyle(fontSize: 11, color: AppTheme.textMuted)),
+      label: Text(label,
+          style: const TextStyle(fontSize: 11, color: AppTheme.textMuted)),
       backgroundColor: AppTheme.surface,
       side: const BorderSide(color: AppTheme.border),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),

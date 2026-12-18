@@ -12,10 +12,12 @@ class DashboardScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final finance = context.watch<FinanceProvider>();
-    final inrFormat = NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 2);
+    final inrFormat =
+        NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 2);
 
     if (finance.isLoading) {
-      return const Center(child: CircularProgressIndicator(color: AppTheme.primary));
+      return const Center(
+          child: CircularProgressIndicator(color: AppTheme.primary));
     }
 
     final topCategories = finance.categoryBreakdown.entries.toList()
@@ -53,8 +55,11 @@ class DashboardScreen extends StatelessWidget {
             const Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('LedgerLens', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-                Text('Personal Edition', style: TextStyle(fontSize: 10, color: AppTheme.textFaint)),
+                Text('LedgerLens',
+                    style:
+                        TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                Text('Personal Edition',
+                    style: TextStyle(fontSize: 10, color: AppTheme.textFaint)),
               ],
             ),
           ],
@@ -107,11 +112,13 @@ class DashboardScreen extends StatelessWidget {
                           ),
                         ),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 2),
                           decoration: BoxDecoration(
                             color: AppTheme.primary.withOpacity(0.12),
                             borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: AppTheme.primary.withOpacity(0.3)),
+                            border: Border.all(
+                                color: AppTheme.primary.withOpacity(0.3)),
                           ),
                           child: Text(
                             '+${finance.savingsRate.toStringAsFixed(1)}% Saved',
@@ -143,7 +150,9 @@ class DashboardScreen extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text('Income', style: TextStyle(fontSize: 11, color: AppTheme.textFaint)),
+                              const Text('Income',
+                                  style: TextStyle(
+                                      fontSize: 11, color: AppTheme.textFaint)),
                               const SizedBox(height: 2),
                               Text(
                                 '+${inrFormat.format(finance.totalIncome)}',
@@ -161,7 +170,9 @@ class DashboardScreen extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text('Expenses', style: TextStyle(fontSize: 11, color: AppTheme.textFaint)),
+                              const Text('Expenses',
+                                  style: TextStyle(
+                                      fontSize: 11, color: AppTheme.textFaint)),
                               const SizedBox(height: 2),
                               Text(
                                 '-${inrFormat.format(finance.totalExpense)}',
@@ -239,14 +250,16 @@ class DashboardScreen extends StatelessWidget {
                           onTap: () => onNavigate(3), // Insights Tab
                           child: const Text(
                             'Details →',
-                            style: TextStyle(fontSize: 11, color: AppTheme.primary),
+                            style: TextStyle(
+                                fontSize: 11, color: AppTheme.primary),
                           ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 12),
                     if (topCategories.isEmpty)
-                      const Text('No expenses recorded.', style: TextStyle(color: AppTheme.textFaint))
+                      const Text('No expenses recorded.',
+                          style: TextStyle(color: AppTheme.textFaint))
                     else
                       ...topCategories.take(4).map((entry) {
                         final percentage = finance.totalExpense > 0
@@ -258,11 +271,14 @@ class DashboardScreen extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
                                 children: [
                                   Text(
                                     entry.key,
-                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+                                    style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w500),
                                   ),
                                   Text(
                                     '${inrFormat.format(entry.value)} (${(percentage * 100).toStringAsFixed(0)}%)',
@@ -318,7 +334,8 @@ class DashboardScreen extends StatelessWidget {
                           onTap: () => onNavigate(1), // Txns Tab
                           child: const Text(
                             'All →',
-                            style: TextStyle(fontSize: 11, color: AppTheme.primary),
+                            style: TextStyle(
+                                fontSize: 11, color: AppTheme.primary),
                           ),
                         ),
                       ],
@@ -332,20 +349,26 @@ class DashboardScreen extends StatelessWidget {
                                 ? AppTheme.income.withOpacity(0.12)
                                 : AppTheme.expense.withOpacity(0.12),
                             child: Icon(
-                              t.isCredit ? Icons.arrow_downward : Icons.arrow_upward,
+                              t.isCredit
+                                  ? Icons.arrow_downward
+                                  : Icons.arrow_upward,
                               size: 14,
-                              color: t.isCredit ? AppTheme.income : AppTheme.expense,
+                              color: t.isCredit
+                                  ? AppTheme.income
+                                  : AppTheme.expense,
                             ),
                           ),
                           title: Text(
                             t.cleanMerchantName,
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                            style: const TextStyle(
+                                fontSize: 12, fontWeight: FontWeight.w600),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
                           subtitle: Text(
                             '${t.date} • ${t.categoryName}',
-                            style: const TextStyle(fontSize: 10, color: AppTheme.textFaint),
+                            style: const TextStyle(
+                                fontSize: 10, color: AppTheme.textFaint),
                           ),
                           trailing: Text(
                             t.formattedAmount,
@@ -353,7 +376,9 @@ class DashboardScreen extends StatelessWidget {
                               fontSize: 12,
                               fontFamily: 'monospace',
                               fontWeight: FontWeight.bold,
-                              color: t.isCredit ? AppTheme.income : AppTheme.expense,
+                              color: t.isCredit
+                                  ? AppTheme.income
+                                  : AppTheme.expense,
                             ),
                           ),
                         )),
@@ -406,7 +431,8 @@ class _QuickActionButton extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(
                     label,
-                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                    style: const TextStyle(
+                        fontSize: 11, fontWeight: FontWeight.w600),
                   ),
                 ],
               ),
@@ -415,14 +441,18 @@ class _QuickActionButton extends StatelessWidget {
                   top: -6,
                   right: 12,
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                     decoration: BoxDecoration(
                       color: AppTheme.warning,
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Text(
                       '$badgeCount',
-                      style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.black),
+                      style: const TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.black),
                     ),
                   ),
                 ),
@@ -433,4 +463,3 @@ class _QuickActionButton extends StatelessWidget {
     );
   }
 }
-

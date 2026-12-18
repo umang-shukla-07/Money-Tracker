@@ -1,8 +1,76 @@
 import 'dart:convert';
+import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:csv/csv.dart';
 import '../models/transaction_model.dart';
 import 'categorizer.dart';
+
+class UuidGenerator {
+  static final Random _random = Random.secure();
+
+  /// Generates an RFC-4122 compliant UUID v4 string.
+  static String v4() {
+    final bytes = List<int>.generate(16, (_) => _random.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40; // Version 4
+    bytes[8] = (bytes[8] & 0x3f) | 0x80; // Variant 10
+
+    String hex(int b) => b.toRadixString(16).padLeft(2, '0');
+    final h = bytes.map(hex).join();
+    return '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20, 32)}';
+  }
+}
+
+class BankReferenceExtractor {
+  static const Set<String> _placeholders = {
+    '-',
+    '--',
+    'NA',
+    'N/A',
+    'NIL',
+    'NONE',
+    'NULL'
+  };
+
+  static bool _isValidRef(String? value) {
+    if (value == null) return false;
+    final cleaned = value.trim().toUpperCase();
+    if (cleaned.length < 5 || _placeholders.contains(cleaned)) return false;
+    // Reject strings composed solely of zeros or punctuation
+    if (RegExp(r'^0+$').hasMatch(cleaned)) return false;
+    if (!RegExp(r'\d').hasMatch(cleaned)) return false;
+    return true;
+  }
+
+  /// Prefers bank-provided reference column values; falls back to extracting UTR/RRN
+  /// tokens from standard Indian UPI/IMPS/NEFT/RTGS narrations.
+  static String? extract({
+    String? explicitColumnRef,
+    required String rawDescription,
+  }) {
+    if (_isValidRef(explicitColumnRef)) {
+      return explicitColumnRef!.trim().toUpperCase();
+    }
+
+    final upper = rawDescription.toUpperCase();
+
+    // UPI RRN: UPI/428381928391/... or UPI/CR/429102918291/...
+    final upiMatch =
+        RegExp(r'UPI/(?:(?:CR|DR|P2A|P2M)/)?(\d{10,18})\b').firstMatch(upper);
+    if (upiMatch != null && _isValidRef(upiMatch.group(1))) {
+      return upiMatch.group(1);
+    }
+
+    // IMPS / NEFT / RTGS reference token containing digits
+    final railMatch = RegExp(
+            r'(?:IMPS|NEFT|RTGS)[/-](?:(?:CR|DR|P2A|P2M|IN|OUT)[/-])?([A-Z0-9]{6,22})')
+        .firstMatch(upper);
+    if (railMatch != null && _isValidRef(railMatch.group(1))) {
+      return railMatch.group(1);
+    }
+
+    return null;
+  }
+}
 
 enum BankFormat { hdfc, sbi, icici, axis, generic }
 
@@ -59,7 +127,8 @@ class IndianDateParser {
     }
 
     // DD/MM/YYYY or DD-MM-YYYY
-    final ddmmyyyyMatch = RegExp(r'^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$').firstMatch(str);
+    final ddmmyyyyMatch =
+        RegExp(r'^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$').firstMatch(str);
     if (ddmmyyyyMatch != null) {
       final day = ddmmyyyyMatch.group(1)!.padLeft(2, '0');
       final month = ddmmyyyyMatch.group(2)!.padLeft(2, '0');
@@ -68,7 +137,8 @@ class IndianDateParser {
     }
 
     // DD/MM/YY
-    final ddmmyyMatch = RegExp(r'^(\d{1,2})[/-](\d{1,2})[/-](\d{2})$').firstMatch(str);
+    final ddmmyyMatch =
+        RegExp(r'^(\d{1,2})[/-](\d{1,2})[/-](\d{2})$').firstMatch(str);
     if (ddmmyyMatch != null) {
       final day = ddmmyyMatch.group(1)!.padLeft(2, '0');
       final month = ddmmyyMatch.group(2)!.padLeft(2, '0');
@@ -79,11 +149,21 @@ class IndianDateParser {
 
     // DD-Mon-YYYY or DD-Mon-YY (e.g. 15-Sep-2024, 01-OCT-24, 15/Sep/2024)
     final monMap = {
-      'jan': '01', 'feb': '02', 'mar': '03', 'apr': '04',
-      'may': '05', 'jun': '06', 'jul': '07', 'aug': '08',
-      'sep': '09', 'oct': '10', 'nov': '11', 'dec': '12',
+      'jan': '01',
+      'feb': '02',
+      'mar': '03',
+      'apr': '04',
+      'may': '05',
+      'jun': '06',
+      'jul': '07',
+      'aug': '08',
+      'sep': '09',
+      'oct': '10',
+      'nov': '11',
+      'dec': '12',
     };
-    final ddMonMatch = RegExp(r'^(\d{1,2})[/-]([A-Za-z]{3})[/-](\d{2,4})$').firstMatch(str);
+    final ddMonMatch =
+        RegExp(r'^(\d{1,2})[/-]([A-Za-z]{3})[/-](\d{2,4})$').firstMatch(str);
     if (ddMonMatch != null) {
       final day = ddMonMatch.group(1)!.padLeft(2, '0');
       final monStr = ddMonMatch.group(2)!.toLowerCase();
@@ -123,7 +203,10 @@ class MerchantExtractor {
     }
 
     // 2. POS: POS 421456XXXXXX1234 STARBUCKS BANGALORE IN
-    final posMatch = RegExp(r'POS\s+[\dX*]+\s+(.+?)(?:\s+IN|\s+BLR|\s+MUM|\s+DEL)?$', caseSensitive: false).firstMatch(raw);
+    final posMatch = RegExp(
+            r'POS\s+[\dX*]+\s+(.+?)(?:\s+IN|\s+BLR|\s+MUM|\s+DEL)?$',
+            caseSensitive: false)
+        .firstMatch(raw);
     if (posMatch != null) {
       final cleaned = posMatch.group(1)!.trim();
       if (cleaned.isNotEmpty) return _titleCase(cleaned);
@@ -131,7 +214,8 @@ class MerchantExtractor {
 
     // 3. ACH: ACH Dr-ZERODHA BROKING-MUTUAL FUND SIP 12345
     if (raw.toUpperCase().startsWith('ACH')) {
-      var s = raw.replaceAll(RegExp(r'^ACH\s*(?:Dr|Cr)?[-:]\s*', caseSensitive: false), '');
+      var s = raw.replaceAll(
+          RegExp(r'^ACH\s*(?:Dr|Cr)?[-:]\s*', caseSensitive: false), '');
       s = s.replaceAll(RegExp(r'\s*\d{4,}$'), '').trim();
       if (s.isNotEmpty) return _titleCase(s);
     }
@@ -158,7 +242,8 @@ class MerchantExtractor {
 
     // 6. ATM: ATM-WDL-HDFC-INDIRANAGAR
     if (raw.toUpperCase().startsWith('ATM')) {
-      var s = raw.replaceAll(RegExp(r'^ATM[-_\s]*(?:WDL|CWDR)?[-_\s]*', caseSensitive: false), '');
+      var s = raw.replaceAll(
+          RegExp(r'^ATM[-_\s]*(?:WDL|CWDR)?[-_\s]*', caseSensitive: false), '');
       return _titleCase('ATM ${s.replaceAll(RegExp(r'[-_]'), ' ')}');
     }
 
@@ -166,7 +251,8 @@ class MerchantExtractor {
     if (raw.toUpperCase().startsWith('BILLDESK')) {
       final parts = raw.split('*');
       if (parts.length >= 2) {
-        var s = parts.sublist(1).join(' ').replaceAll(RegExp(r'\s*\d{4,}$'), '');
+        var s =
+            parts.sublist(1).join(' ').replaceAll(RegExp(r'\s*\d{4,}$'), '');
         return _titleCase(s);
       }
     }
@@ -188,7 +274,10 @@ class MerchantExtractor {
     }
 
     // Fallback: cleanup special characters and return
-    return _titleCase(raw.replaceAll(RegExp(r'[*_\-/]+'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim());
+    return _titleCase(raw
+        .replaceAll(RegExp(r'[*_\-/]+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim());
   }
 
   static String _titleCase(String text) {
@@ -201,7 +290,7 @@ class MerchantExtractor {
 }
 
 class DeduplicationService {
-  /// Generates a deterministic SHA-256 hash for deduplication.
+  /// Legacy deterministic SHA-256 hash helper (kept compatible for existing callers).
   static String generateHash({
     required String date,
     required int amount,
@@ -209,7 +298,38 @@ class DeduplicationService {
     int? balance,
     String? rawDescription,
   }) {
-    final payload = '$date|$amount|$cleanMerchantName|${balance ?? ''}|${rawDescription ?? ''}';
+    final payload =
+        '$date|$amount|$cleanMerchantName|${balance ?? ''}|${rawDescription ?? ''}';
+    return sha256.convert(utf8.encode(payload)).toString();
+  }
+
+  /// Generates a normalized fingerprint for user-scoped duplicate detection.
+  /// Prefers [bankReference] when available so slightly different exports of the same
+  /// transaction deduplicate reliably without merging distinct same-day purchases.
+  static String generateFingerprint({
+    required String date,
+    required String direction,
+    required int amount,
+    required String cleanMerchantName,
+    String? bankReference,
+    int? balance,
+    String? rawDescription,
+    int occurrenceIndex = 0,
+  }) {
+    final normRef = bankReference?.trim().toUpperCase();
+    if (normRef != null && normRef.isNotEmpty) {
+      final payload = 'ref|$date|$direction|$amount|$normRef';
+      return sha256.convert(utf8.encode(payload)).toString();
+    }
+
+    final normMerchant =
+        cleanMerchantName.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    final normDesc = (rawDescription ?? '')
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'\s+'), ' ');
+    final payload =
+        'norm|$date|$direction|$amount|$normMerchant|$normDesc|${balance ?? ''}|$occurrenceIndex';
     return sha256.convert(utf8.encode(payload)).toString();
   }
 }
@@ -220,19 +340,23 @@ class StatementParserService {
     final lowerHeaders = headers.map((h) => h.trim().toLowerCase()).toList();
 
     if (lowerHeaders.any((h) => h.contains('narration')) &&
-        lowerHeaders.any((h) => h.contains('withdrawal') || h.contains('deposit'))) {
+        lowerHeaders
+            .any((h) => h.contains('withdrawal') || h.contains('deposit'))) {
       return BankFormat.hdfc;
     }
-    if (lowerHeaders.any((h) => h.contains('txn date') || h.contains('value date')) &&
+    if (lowerHeaders
+            .any((h) => h.contains('txn date') || h.contains('value date')) &&
         lowerHeaders.any((h) => h.contains('debit') || h.contains('credit'))) {
       return BankFormat.sbi;
     }
     if (lowerHeaders.any((h) => h.contains('transaction remarks')) &&
-        lowerHeaders.any((h) => h.contains('withdrawal amount') || h.contains('deposit amount'))) {
+        lowerHeaders.any((h) =>
+            h.contains('withdrawal amount') || h.contains('deposit amount'))) {
       return BankFormat.icici;
     }
     if (lowerHeaders.any((h) => h.contains('particulars')) &&
-        lowerHeaders.any((h) => h.contains('tran date') || h.contains('chq no'))) {
+        lowerHeaders
+            .any((h) => h.contains('tran date') || h.contains('chq no'))) {
       return BankFormat.axis;
     }
 
@@ -240,11 +364,13 @@ class StatementParserService {
   }
 
   /// Parses CSV text using the specified or auto-detected bank adapter.
-  static List<TransactionModel> parseCsv(String csvContent, {BankFormat? forceFormat}) {
+  static List<TransactionModel> parseCsv(String csvContent,
+      {BankFormat? forceFormat}) {
     if (csvContent.trim().isEmpty) return [];
 
     final normalized = _normalizeUnquotedNumbers(csvContent);
-    final rows = const CsvToListConverter(eol: '\n', shouldParseNumbers: false).convert(normalized);
+    final rows = const CsvToListConverter(eol: '\n', shouldParseNumbers: false)
+        .convert(normalized);
     if (rows.isEmpty) return [];
 
     // Find header row (the first row with at least 3 non-empty string cells)
@@ -265,12 +391,13 @@ class StatementParserService {
 
     final format = forceFormat ?? detectFormat(headers);
     final transactions = <TransactionModel>[];
+    final occurrenceCounter = <String, int>{};
 
     for (int r = headerIndex + 1; r < rows.length; r++) {
       final row = rows[r].map((c) => c.toString().trim()).toList();
       if (row.length < 3 || row.every((c) => c.isEmpty)) continue;
 
-      final txn = _parseRow(row, headers, format);
+      final txn = _parseRow(row, headers, format, occurrenceCounter);
       if (txn != null) {
         transactions.add(txn);
       }
@@ -279,9 +406,15 @@ class StatementParserService {
     return transactions;
   }
 
-  static TransactionModel? _parseRow(List<String> row, List<String> headers, BankFormat format) {
+  static TransactionModel? _parseRow(
+    List<String> row,
+    List<String> headers,
+    BankFormat format,
+    Map<String, int> occurrenceCounter,
+  ) {
     String? rawDate;
     String rawDesc = '';
+    String? rawRef;
     int? debitPaise;
     int? creditPaise;
     int? balancePaise;
@@ -291,44 +424,81 @@ class StatementParserService {
         // Date,Narration,Chq./Ref.No.,Value Dt,Withdrawal Amt.,Deposit Amt.,Closing Balance
         rawDate = _getCell(row, headers, ['date', 'txn date']);
         rawDesc = _getCell(row, headers, ['narration', 'description']) ?? '';
-        debitPaise = IndianNumberParser.parseToPaise(_getCell(row, headers, ['withdrawal amt.', 'withdrawal amt', 'debit']));
-        creditPaise = IndianNumberParser.parseToPaise(_getCell(row, headers, ['deposit amt.', 'deposit amt', 'credit']));
-        balancePaise = IndianNumberParser.parseToPaise(_getCell(row, headers, ['closing balance', 'balance']));
+        rawRef = _getCell(
+            row, headers, ['chq./ref.no.', 'chq./ref.no', 'chq', 'ref no']);
+        debitPaise = IndianNumberParser.parseToPaise(_getCell(
+            row, headers, ['withdrawal amt.', 'withdrawal amt', 'debit']));
+        creditPaise = IndianNumberParser.parseToPaise(
+            _getCell(row, headers, ['deposit amt.', 'deposit amt', 'credit']));
+        balancePaise = IndianNumberParser.parseToPaise(
+            _getCell(row, headers, ['closing balance', 'balance']));
         break;
 
       case BankFormat.sbi:
         // Txn Date,Value Date,Description,Ref No./Cheque No.,Debit,Credit,Balance
         rawDate = _getCell(row, headers, ['txn date', 'date']);
         rawDesc = _getCell(row, headers, ['description', 'narration']) ?? '';
-        debitPaise = IndianNumberParser.parseToPaise(_getCell(row, headers, ['debit']));
-        creditPaise = IndianNumberParser.parseToPaise(_getCell(row, headers, ['credit']));
-        balancePaise = IndianNumberParser.parseToPaise(_getCell(row, headers, ['balance']));
+        rawRef = _getCell(row, headers,
+            ['ref no./cheque no.', 'ref no./cheque no', 'ref no', 'cheque no']);
+        debitPaise =
+            IndianNumberParser.parseToPaise(_getCell(row, headers, ['debit']));
+        creditPaise =
+            IndianNumberParser.parseToPaise(_getCell(row, headers, ['credit']));
+        balancePaise = IndianNumberParser.parseToPaise(
+            _getCell(row, headers, ['balance']));
         break;
 
       case BankFormat.icici:
         // Transaction Date,Transaction Remarks,Withdrawal Amount (INR ),Deposit Amount (INR ),Balance (INR )
         rawDate = _getCell(row, headers, ['transaction date', 'date']);
-        rawDesc = _getCell(row, headers, ['transaction remarks', 'remarks', 'description']) ?? '';
-        debitPaise = IndianNumberParser.parseToPaise(_getCell(row, headers, ['withdrawal amount', 'debit']));
-        creditPaise = IndianNumberParser.parseToPaise(_getCell(row, headers, ['deposit amount', 'credit']));
-        balancePaise = IndianNumberParser.parseToPaise(_getCell(row, headers, ['balance']));
+        rawDesc = _getCell(row, headers,
+                ['transaction remarks', 'remarks', 'description']) ??
+            '';
+        rawRef = _getCell(
+            row, headers, ['ref no', 'reference', 'utr', 'rrn', 'chq']);
+        debitPaise = IndianNumberParser.parseToPaise(
+            _getCell(row, headers, ['withdrawal amount', 'debit']));
+        creditPaise = IndianNumberParser.parseToPaise(
+            _getCell(row, headers, ['deposit amount', 'credit']));
+        balancePaise = IndianNumberParser.parseToPaise(
+            _getCell(row, headers, ['balance']));
         break;
 
       case BankFormat.axis:
         // Tran Date,Particulars,Debit,Credit,Balance
         rawDate = _getCell(row, headers, ['tran date', 'date']);
-        rawDesc = _getCell(row, headers, ['particulars', 'narration', 'description']) ?? '';
-        debitPaise = IndianNumberParser.parseToPaise(_getCell(row, headers, ['debit']));
-        creditPaise = IndianNumberParser.parseToPaise(_getCell(row, headers, ['credit']));
-        balancePaise = IndianNumberParser.parseToPaise(_getCell(row, headers, ['balance']));
+        rawDesc = _getCell(
+                row, headers, ['particulars', 'narration', 'description']) ??
+            '';
+        rawRef = _getCell(
+            row, headers, ['ref no', 'reference', 'utr', 'rrn', 'chq']);
+        debitPaise =
+            IndianNumberParser.parseToPaise(_getCell(row, headers, ['debit']));
+        creditPaise =
+            IndianNumberParser.parseToPaise(_getCell(row, headers, ['credit']));
+        balancePaise = IndianNumberParser.parseToPaise(
+            _getCell(row, headers, ['balance']));
         break;
 
       case BankFormat.generic:
-        rawDate = _getCell(row, headers, ['transaction_date', 'txn_date', 'date', 'txn date']);
-        rawDesc = _getCell(row, headers, ['details', 'description', 'narration', 'particulars', 'remarks']) ?? '';
-        debitPaise = IndianNumberParser.parseToPaise(_getCell(row, headers, ['spent', 'debit', 'withdrawal', 'outflow']));
-        creditPaise = IndianNumberParser.parseToPaise(_getCell(row, headers, ['received', 'credit', 'deposit', 'inflow']));
-        balancePaise = IndianNumberParser.parseToPaise(_getCell(row, headers, ['account_balance', 'closing balance', 'balance']));
+        rawDate = _getCell(
+            row, headers, ['transaction_date', 'txn_date', 'date', 'txn date']);
+        rawDesc = _getCell(row, headers, [
+              'details',
+              'description',
+              'narration',
+              'particulars',
+              'remarks'
+            ]) ??
+            '';
+        rawRef = _getCell(row, headers,
+            ['bank_reference', 'ref_no', 'reference', 'utr', 'rrn', 'ref']);
+        debitPaise = IndianNumberParser.parseToPaise(_getCell(
+            row, headers, ['spent', 'debit', 'withdrawal', 'outflow']));
+        creditPaise = IndianNumberParser.parseToPaise(_getCell(
+            row, headers, ['received', 'credit', 'deposit', 'inflow']));
+        balancePaise = IndianNumberParser.parseToPaise(_getCell(
+            row, headers, ['account_balance', 'closing balance', 'balance']));
         break;
     }
 
@@ -342,6 +512,17 @@ class StatementParserService {
     final amount = isCredit ? creditPaise : debitPaise!;
     final direction = isCredit ? 'credit' : 'debit';
     final cleanMerchant = MerchantExtractor.extractCleanMerchant(rawDesc);
+    final bankRef = BankReferenceExtractor.extract(
+      explicitColumnRef: rawRef,
+      rawDescription: rawDesc,
+    );
+
+    // Track per-batch occurrence for rows without bankReference & balance so two identical
+    // purchases in the same statement remain distinct while re-importing the same file deduplicates.
+    final occKey =
+        '$isoDate|$direction|$amount|${cleanMerchant.toLowerCase()}|${balancePaise ?? ''}';
+    final occurrenceIndex = occurrenceCounter[occKey] ?? 0;
+    occurrenceCounter[occKey] = occurrenceIndex + 1;
 
     // Run 3-stage Categorization
     final catResult = CategorizerService.categorize(
@@ -350,16 +531,19 @@ class StatementParserService {
       direction: direction,
     );
 
-    final hash = DeduplicationService.generateHash(
+    final fingerprint = DeduplicationService.generateFingerprint(
       date: isoDate,
+      direction: direction,
       amount: amount,
       cleanMerchantName: cleanMerchant,
+      bankReference: bankRef,
       balance: balancePaise,
       rawDescription: rawDesc,
+      occurrenceIndex: occurrenceIndex,
     );
 
     return TransactionModel(
-      id: 'tx_${hash.substring(0, 12)}',
+      id: UuidGenerator.v4(),
       date: isoDate,
       amount: amount,
       direction: direction,
@@ -369,13 +553,16 @@ class StatementParserService {
       categoryName: catResult.categoryName,
       confidence: catResult.confidence,
       reviewStatus: catResult.reviewStatus,
-      hash: hash,
+      hash: fingerprint,
+      fingerprint: fingerprint,
+      bankReference: bankRef,
       balance: balancePaise,
       bankFormat: format.name.toUpperCase(),
     );
   }
 
-  static String? _getCell(List<String> row, List<String> headers, List<String> potentialMatches) {
+  static String? _getCell(
+      List<String> row, List<String> headers, List<String> potentialMatches) {
     for (int col = 0; col < headers.length; col++) {
       final headerName = headers[col].toLowerCase().trim();
       for (final match in potentialMatches) {
@@ -392,7 +579,8 @@ class StatementParserService {
 
   static String _normalizeUnquotedNumbers(String input) {
     final lines = input.split('\n');
-    final numRegex = RegExp(r'(?<=,|^)(\d{1,2}(?:,\d{2})*,\d{3}(?:\.\d{2})?)(?=,|$)');
+    final numRegex =
+        RegExp(r'(?<=,|^)(\d{1,2}(?:,\d{2})*,\d{3}(?:\.\d{2})?)(?=,|$)');
 
     return lines.map((line) {
       if (line.contains('"')) return line;

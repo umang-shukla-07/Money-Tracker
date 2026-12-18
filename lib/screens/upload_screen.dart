@@ -1,7 +1,8 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:file_picker/file_picker.dart';
-import 'dart:io';
 import '../providers/finance_provider.dart';
 import '../services/statement_parser.dart';
 import '../theme/app_theme.dart';
@@ -17,22 +18,60 @@ class _UploadScreenState extends State<UploadScreen> {
   String _selectedBank = 'HDFC';
   bool _isProcessing = false;
   String? _statusMessage;
+  bool _isError = false;
 
-  final List<String> _banks = ['HDFC', 'SBI', 'ICICI', 'Axis', 'Kotak', 'Generic'];
+  final List<String> _banks = [
+    'HDFC',
+    'SBI',
+    'ICICI',
+    'Axis',
+    'Kotak',
+    'Generic'
+  ];
+
+  static const String _demoSampleCsv =
+      '''Date,Narration,Chq./Ref.No.,Value Dt,Withdrawal Amt.,Deposit Amt.,Closing Balance
+01/10/24,SALARY CREDIT - OCT 2024 - GOOGLE INDIA PVT LTD,0001001,01/10/24,,215000.00,285400.50
+02/10/24,ACH Dr-ZERODHA BROKING-MUTUAL FUND SIP 12345,ACH892182,02/10/24,25000.00,,260400.50
+03/10/24,UPI/428381928391/Swiggy/swiggy@icici/Order 92831,428381928391,03/10/24,642.50,,259758.00''';
 
   BankFormat _getBankFormat(String bank) {
     switch (bank.toUpperCase()) {
-      case 'HDFC': return BankFormat.hdfc;
-      case 'SBI': return BankFormat.sbi;
-      case 'ICICI': return BankFormat.icici;
-      case 'AXIS': return BankFormat.axis;
-      default: return BankFormat.generic;
+      case 'HDFC':
+        return BankFormat.hdfc;
+      case 'SBI':
+        return BankFormat.sbi;
+      case 'ICICI':
+        return BankFormat.icici;
+      case 'AXIS':
+        return BankFormat.axis;
+      default:
+        return BankFormat.generic;
     }
+  }
+
+  Future<String> _readPickedFile(PlatformFile picked) async {
+    final ext = (picked.extension ?? '').toLowerCase();
+    if (ext.isNotEmpty && ext != 'csv' && ext != 'txt') {
+      throw FormatException(
+        'Unsupported file type ".$ext". Only CSV and TXT bank statements are supported.',
+      );
+    }
+
+    if (picked.path != null && picked.path!.isNotEmpty) {
+      return File(picked.path!).readAsString();
+    }
+    if (picked.bytes != null) {
+      return utf8.decode(picked.bytes!);
+    }
+    throw const FileSystemException(
+        'Unable to read the selected file from device storage.');
   }
 
   Future<void> _handleFilePick() async {
     setState(() {
       _isProcessing = true;
+      _isError = false;
       _statusMessage = 'Opening file selector...';
     });
 
@@ -40,45 +79,132 @@ class _UploadScreenState extends State<UploadScreen> {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['csv', 'txt'],
+        withData: true,
       );
 
-      if (result != null && result.files.single.path != null) {
-        final file = File(result.files.single.path!);
-        final content = await file.readAsString();
-
+      if (result == null || result.files.isEmpty) {
         if (mounted) {
-          final finance = context.read<FinanceProvider>();
-          final stats = await finance.importStatement(
-            content,
-            format: _getBankFormat(_selectedBank),
-          );
-
           setState(() {
+            _isError = false;
             _statusMessage =
-                '✓ Processed ${stats['total']} rows (${stats['imported']} imported, ${stats['duplicates']} duplicates skipped)';
+                'File selection canceled. No transactions were imported.';
           });
         }
-      } else {
+        return;
+      }
+
+      final content = await _readPickedFile(result.files.single);
+      if (!mounted) return;
+
+      final finance = context.read<FinanceProvider>();
+      final stats = await finance.importStatement(
+        content,
+        format: _getBankFormat(_selectedBank),
+      );
+
+      if (!mounted) return;
+      final total = stats['total'] ?? 0;
+      final imported = stats['imported'] ?? 0;
+      final duplicates = stats['duplicates'] ?? 0;
+      final flagged = stats['flaggedForReview'] ?? 0;
+      final reviewSuffix = flagged > 0
+          ? ' ($flagged potential duplicate(s) sent to Review Queue).'
+          : '';
+
+      setState(() {
+        _isError = false;
+        _statusMessage =
+            '✓ Confirmed in database: $imported of $total transactions saved ($duplicates duplicates skipped).$reviewSuffix';
+      });
+    } on FormatException catch (e) {
+      if (mounted) {
         setState(() {
-          _statusMessage = 'File selection canceled.';
+          _isError = true;
+          _statusMessage = 'Import failed: ${e.message}';
         });
       }
     } catch (e) {
-      // Fallback for emulator/sandbox environments: import bundled fixture sample
-      final sampleCsv = '''Date,Narration,Chq./Ref.No.,Value Dt,Withdrawal Amt.,Deposit Amt.,Closing Balance
-01/10/24,SALARY CREDIT - OCT 2024 - GOOGLE INDIA PVT LTD,0001001,01/10/24,,215000.00,285400.50
-02/10/24,ACH Dr-ZERODHA BROKING-MUTUAL FUND SIP 12345,ACH892182,02/10/24,25000.00,,260400.50
-03/10/24,UPI/428381928391/Swiggy/swiggy@icici/Order 92831,428381928391,03/10/24,642.50,,259758.00''';
-
       if (mounted) {
-        final finance = context.read<FinanceProvider>();
-        final stats = await finance.importStatement(
-          sampleCsv,
-          format: _getBankFormat(_selectedBank),
-        );
         setState(() {
+          _isError = true;
           _statusMessage =
-              '✓ Sample statement imported: ${stats['total']} transactions processed.';
+              'Import failed: Unable to parse or save statement (${e.toString()}). No partial data was saved.';
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isProcessing = false);
+      }
+    }
+  }
+
+  Future<void> _confirmAndLoadDemoData() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Row(
+          children: [
+            Icon(Icons.science_outlined, color: AppTheme.warning, size: 20),
+            SizedBox(width: 8),
+            Text('Load Demo Mode Data?',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        content: const Text(
+          'Demo Mode inserts 3 sample HDFC transactions into your local ledger for trying out LedgerLens. These are fictional sample records, not your real bank data.',
+          style:
+              TextStyle(fontSize: 13, color: AppTheme.textMuted, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel',
+                style: TextStyle(color: AppTheme.textMuted)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.warning,
+              foregroundColor: Colors.black,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Load Demo Data',
+                style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() {
+      _isProcessing = true;
+      _isError = false;
+      _statusMessage = 'Loading Demo Mode sample transactions...';
+    });
+
+    try {
+      final finance = context.read<FinanceProvider>();
+      final stats = await finance.importStatement(
+        _demoSampleCsv,
+        format: BankFormat.hdfc,
+      );
+
+      if (!mounted) return;
+      final imported = stats['imported'] ?? 0;
+      final duplicates = stats['duplicates'] ?? 0;
+
+      setState(() {
+        _isError = false;
+        _statusMessage =
+            'Demo Mode: $imported sample transactions saved to local database ($duplicates duplicates skipped).';
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isError = true;
+          _statusMessage = 'Demo Mode failed: ${e.toString()}';
         });
       }
     } finally {
@@ -175,7 +301,7 @@ class _UploadScreenState extends State<UploadScreen> {
                   ),
                   const SizedBox(height: 4),
                   const Text(
-                    'Supported: CSV, XLSX, e-Statement PDF',
+                    'Supported: CSV, TXT bank statements',
                     style: TextStyle(fontSize: 11, color: AppTheme.textFaint),
                   ),
                   const SizedBox(height: 16),
@@ -186,11 +312,14 @@ class _UploadScreenState extends State<UploadScreen> {
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppTheme.primary,
                         foregroundColor: Colors.black,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10)),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 20, vertical: 10),
                       ),
                       onPressed: _handleFilePick,
-                      child: const Text('Browse Files', style: TextStyle(fontWeight: FontWeight.bold)),
+                      child: const Text('Browse Files',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
                     ),
                 ],
               ),
@@ -202,13 +331,20 @@ class _UploadScreenState extends State<UploadScreen> {
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: AppTheme.surfaceSubtle,
+                color: _isError
+                    ? AppTheme.expense.withOpacity(0.12)
+                    : AppTheme.surfaceSubtle,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppTheme.primaryDark),
+                border: Border.all(
+                  color: _isError ? AppTheme.expense : AppTheme.primaryDark,
+                ),
               ),
               child: Text(
                 _statusMessage!,
-                style: const TextStyle(fontSize: 12, color: AppTheme.primary),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: _isError ? AppTheme.expense : AppTheme.primary,
+                ),
                 textAlign: TextAlign.center,
               ),
             ),
@@ -229,18 +365,91 @@ class _UploadScreenState extends State<UploadScreen> {
               children: [
                 Row(
                   children: [
-                    Icon(Icons.shield_outlined, size: 16, color: AppTheme.primary),
+                    Icon(Icons.shield_outlined,
+                        size: 16, color: AppTheme.primary),
                     SizedBox(width: 8),
                     Text(
                       '100% Local Privacy Guarantee',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                      style:
+                          TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                     ),
                   ],
                 ),
                 SizedBox(height: 6),
                 Text(
                   'Your financial data never leaves your device. Parsing and deduplication are executed directly on your smartphone inside local SQLite storage.',
-                  style: TextStyle(fontSize: 11, color: AppTheme.textMuted, height: 1.4),
+                  style: TextStyle(
+                      fontSize: 11, color: AppTheme.textMuted, height: 1.4),
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 16),
+
+          // Explicit Demo Mode Section
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: AppTheme.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppTheme.warning.withOpacity(0.35)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.science_outlined,
+                        size: 16, color: AppTheme.warning),
+                    const SizedBox(width: 8),
+                    const Text(
+                      'Demo Mode',
+                      style:
+                          TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: AppTheme.warning.withOpacity(0.15),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: const Text(
+                        'SAMPLE DATA',
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.bold,
+                          color: AppTheme.warning,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Want to preview the app without uploading a real bank file? Explicitly load 3 sample HDFC transactions here. Failed imports never load sample data.',
+                  style: TextStyle(
+                      fontSize: 11, color: AppTheme.textMuted, height: 1.4),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppTheme.warning,
+                      side:
+                          BorderSide(color: AppTheme.warning.withOpacity(0.5)),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10)),
+                    ),
+                    onPressed: _isProcessing ? null : _confirmAndLoadDemoData,
+                    icon: const Icon(Icons.dataset_outlined, size: 16),
+                    label: const Text('Load Demo Mode Transactions',
+                        style: TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w600)),
+                  ),
                 ),
               ],
             ),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../models/transaction_model.dart';
 import '../providers/finance_provider.dart';
 import '../theme/app_theme.dart';
 
@@ -36,8 +37,10 @@ class TransactionsScreen extends StatelessWidget {
               style: const TextStyle(fontSize: 13),
               decoration: InputDecoration(
                 hintText: 'Search merchant, description...',
-                hintStyle: const TextStyle(fontSize: 13, color: AppTheme.textFaint),
-                prefixIcon: const Icon(Icons.search, size: 18, color: AppTheme.textMuted),
+                hintStyle:
+                    const TextStyle(fontSize: 13, color: AppTheme.textFaint),
+                prefixIcon: const Icon(Icons.search,
+                    size: 18, color: AppTheme.textMuted),
                 contentPadding: const EdgeInsets.symmetric(vertical: 8),
                 filled: true,
                 fillColor: AppTheme.surface,
@@ -65,31 +68,31 @@ class TransactionsScreen extends StatelessWidget {
               children: [
                 _FilterChip(
                   label: 'All',
-                  isSelected: true,
+                  isSelected: finance.selectedAmountRange == 'all',
                   onTap: () => finance.setAmountRange('all'),
                 ),
                 const SizedBox(width: 8),
                 _FilterChip(
                   label: 'Under ₹500',
-                  isSelected: false,
+                  isSelected: finance.selectedAmountRange == 'under_500',
                   onTap: () => finance.setAmountRange('under_500'),
                 ),
                 const SizedBox(width: 8),
                 _FilterChip(
                   label: '₹500–₹5k',
-                  isSelected: false,
+                  isSelected: finance.selectedAmountRange == '500_to_5000',
                   onTap: () => finance.setAmountRange('500_to_5000'),
                 ),
                 const SizedBox(width: 8),
                 _FilterChip(
                   label: 'Over ₹5k',
-                  isSelected: false,
+                  isSelected: finance.selectedAmountRange == 'over_5000',
                   onTap: () => finance.setAmountRange('over_5000'),
                 ),
                 const SizedBox(width: 8),
                 _FilterChip(
                   label: 'Income Only',
-                  isSelected: false,
+                  isSelected: finance.selectedAmountRange == 'income',
                   onTap: () => finance.setAmountRange('income'),
                 ),
               ],
@@ -110,59 +113,74 @@ class TransactionsScreen extends StatelessWidget {
                 : ListView.separated(
                     padding: const EdgeInsets.all(16),
                     itemCount: txns.length,
-                    separatorBuilder: (context, index) => const SizedBox(height: 8),
+                    separatorBuilder: (context, index) =>
+                        const SizedBox(height: 8),
                     itemBuilder: (context, index) {
                       final t = txns[index];
-                      return Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: AppTheme.surface,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: AppTheme.border),
-                        ),
-                        child: Row(
-                          children: [
-                            CircleAvatar(
-                              radius: 18,
-                              backgroundColor: t.isCredit
-                                  ? AppTheme.income.withOpacity(0.12)
-                                  : AppTheme.expense.withOpacity(0.12),
-                              child: Icon(
-                                t.isCredit ? Icons.arrow_downward : Icons.arrow_upward,
-                                size: 16,
-                                color: t.isCredit ? AppTheme.income : AppTheme.expense,
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () => _showTransactionOptions(context, t),
+                        child: Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppTheme.surface,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: AppTheme.border),
+                          ),
+                          child: Row(
+                            children: [
+                              CircleAvatar(
+                                radius: 18,
+                                backgroundColor: t.isCredit
+                                    ? AppTheme.income.withOpacity(0.12)
+                                    : AppTheme.expense.withOpacity(0.12),
+                                child: Icon(
+                                  t.isCredit
+                                      ? Icons.arrow_downward
+                                      : Icons.arrow_upward,
+                                  size: 16,
+                                  color: t.isCredit
+                                      ? AppTheme.income
+                                      : AppTheme.expense,
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    t.cleanMerchantName,
-                                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '${t.date} • ${t.categoryName}',
-                                    style: const TextStyle(fontSize: 11, color: AppTheme.textFaint),
-                                  ),
-                                ],
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      t.cleanMerchantName,
+                                      style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${t.date} • ${t.categoryName}${t.syncEnabled ? '' : ' • Local-only'}',
+                                      style: const TextStyle(
+                                          fontSize: 11,
+                                          color: AppTheme.textFaint),
+                                    ),
+                                  ],
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              t.formattedAmount,
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontFamily: 'monospace',
-                                fontWeight: FontWeight.bold,
-                                color: t.isCredit ? AppTheme.income : AppTheme.expense,
+                              const SizedBox(width: 8),
+                              Text(
+                                t.formattedAmount,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontFamily: 'monospace',
+                                  fontWeight: FontWeight.bold,
+                                  color: t.isCredit
+                                      ? AppTheme.income
+                                      : AppTheme.expense,
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       );
                     },
@@ -170,6 +188,84 @@ class TransactionsScreen extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+
+  void _showTransactionOptions(BuildContext context, TransactionModel t) {
+    final finance = context.read<FinanceProvider>();
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AppTheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      t.cleanMerchantName,
+                      style: const TextStyle(
+                          fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  Text(
+                    t.formattedAmount,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontFamily: 'monospace',
+                      fontWeight: FontWeight.bold,
+                      color: t.isCredit ? AppTheme.income : AppTheme.expense,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '${t.date} • ${t.categoryName} • ${t.syncEnabled ? 'Cloud Synced' : 'Local-only'}',
+                style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                t.rawDescription,
+                style: const TextStyle(
+                    fontSize: 11,
+                    fontFamily: 'monospace',
+                    color: AppTheme.textFaint),
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppTheme.expense,
+                    side: const BorderSide(color: AppTheme.expense),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  onPressed: () async {
+                    Navigator.pop(ctx);
+                    await finance.deleteTransaction(t.id);
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Transaction deleted.')),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.delete_outline, size: 18),
+                  label: const Text('Delete Transaction'),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -210,4 +306,3 @@ class _FilterChip extends StatelessWidget {
     );
   }
 }
-

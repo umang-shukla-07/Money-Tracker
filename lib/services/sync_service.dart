@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/transaction_model.dart';
 import 'database_service.dart';
@@ -7,6 +8,7 @@ class SyncResult {
   final bool success;
   final int pushedCount;
   final int pulledCount;
+  final int rejectedCount;
   final String message;
   final bool isOffline;
 
@@ -14,6 +16,7 @@ class SyncResult {
     required this.success,
     this.pushedCount = 0,
     this.pulledCount = 0,
+    this.rejectedCount = 0,
     required this.message,
     this.isOffline = false,
   });
@@ -25,11 +28,96 @@ class SyncResult {
       );
 }
 
+class CloudDeleteResult {
+  final bool success;
+  final bool pendingCloudRetry;
+  final String message;
+
+  const CloudDeleteResult({
+    required this.success,
+    this.pendingCloudRetry = false,
+    required this.message,
+  });
+}
+
+abstract class CloudSyncTransport {
+  bool get isReady;
+  String? get currentUserId;
+  String? get currentUserEmail;
+
+  Future<void> upsertTransactions(List<Map<String, dynamic>> rows);
+  Future<List<Map<String, dynamic>>> fetchTransactionsUpdatedAfter({
+    required String userId,
+    required String afterIso,
+  });
+  Future<void> deleteAllUserTransactions({required String userId});
+}
+
+class _SupabaseCloudTransport implements CloudSyncTransport {
+  final SupabaseClient? Function() _clientGetter;
+
+  _SupabaseCloudTransport(this._clientGetter);
+
+  @override
+  bool get isReady =>
+      _clientGetter() != null && _clientGetter()!.auth.currentUser != null;
+
+  @override
+  String? get currentUserId => _clientGetter()?.auth.currentUser?.id;
+
+  @override
+  String? get currentUserEmail => _clientGetter()?.auth.currentUser?.email;
+
+  @override
+  Future<void> upsertTransactions(List<Map<String, dynamic>> rows) async {
+    final supabase = _clientGetter();
+    if (supabase == null)
+      throw Exception('Supabase client is not initialized.');
+    await supabase.from('transactions').upsert(rows);
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> fetchTransactionsUpdatedAfter({
+    required String userId,
+    required String afterIso,
+  }) async {
+    final supabase = _clientGetter();
+    if (supabase == null)
+      throw Exception('Supabase client is not initialized.');
+    final remoteRows = await supabase
+        .from('transactions')
+        .select()
+        .eq('user_id', userId)
+        .gt('updated_at', afterIso);
+    return (remoteRows as List).cast<Map<String, dynamic>>();
+  }
+
+  @override
+  Future<void> deleteAllUserTransactions({required String userId}) async {
+    final supabase = _clientGetter();
+    if (supabase == null)
+      throw Exception('Supabase client is not initialized.');
+    await supabase.from('transactions').delete().eq('user_id', userId);
+  }
+}
+
 class SyncService {
   static final SyncService instance = SyncService._init();
   bool _isInitialized = false;
+  final DatabaseService _dbService;
+  late final CloudSyncTransport _transport;
 
-  SyncService._init();
+  SyncService._init() : _dbService = DatabaseService.instance {
+    _transport = _SupabaseCloudTransport(() => client);
+  }
+
+  @visibleForTesting
+  SyncService.forTest({
+    required DatabaseService dbService,
+    required CloudSyncTransport transport,
+  })  : _dbService = dbService,
+        _transport = transport,
+        _isInitialized = true;
 
   bool get isConfigured => _isInitialized;
 
@@ -45,7 +133,8 @@ class SyncService {
   /// Initializes Supabase using stored or provided credentials
   Future<bool> initialize({String? customUrl, String? customAnonKey}) async {
     final url = customUrl ?? await SecurityService.instance.getSupabaseUrl();
-    final anonKey = customAnonKey ?? await SecurityService.instance.getSupabaseAnonKey();
+    final anonKey =
+        customAnonKey ?? await SecurityService.instance.getSupabaseAnonKey();
 
     if (url == null || url.isEmpty || anonKey == null || anonKey.isEmpty) {
       _isInitialized = false;
@@ -82,7 +171,8 @@ class SyncService {
   }) async {
     final supabase = client;
     if (supabase == null) {
-      throw Exception('Supabase is not configured. Please enter your project URL and Anon Key in Settings.');
+      throw Exception(
+          'Supabase is not configured. Please enter your project URL and Anon Key in Settings.');
     }
 
     final response = await supabase.auth.signInWithPassword(
@@ -109,72 +199,128 @@ class SyncService {
     await SecurityService.instance.setCachedUserEmail(null);
   }
 
-  String? get currentUserId {
-    return client?.auth.currentUser?.id;
+  String? get currentUserId => _transport.currentUserId;
+
+  String? get currentUserEmail => _transport.currentUserEmail;
+
+  /// Validates outgoing Supabase transaction payloads so invalid review statuses
+  /// are safely rejected instead of failing the entire sync batch.
+  static ({List<Map<String, dynamic>> valid, int rejectedCount})
+      validateOutgoingPayloads(
+    List<Map<String, dynamic>> rows,
+  ) {
+    final valid = <Map<String, dynamic>>[];
+    int rejected = 0;
+    for (final row in rows) {
+      final status = row['review_status'] as String?;
+      if (ReviewStatuses.isValid(status)) {
+        valid.add(row);
+      } else {
+        rejected++;
+      }
+    }
+    return (valid: valid, rejectedCount: rejected);
   }
 
-  String? get currentUserEmail {
-    return client?.auth.currentUser?.email;
-  }
-
-  /// Syncs local SQLite database with Supabase cloud using Last-Write-Wins
+  /// Syncs local SQLite database with Supabase cloud using Last-Write-Wins.
+  /// Completes any interrupted pending cloud wipe before pushing/pulling,
+  /// and never pushes rows marked as local-only (`sync_enabled = 0`).
   Future<SyncResult> syncNow({required String userId}) async {
-    final supabase = client;
-    if (supabase == null || supabase.auth.currentUser == null) {
-      return SyncResult.offline('Not signed in to Supabase. Cloud sync skipped.');
+    if (userId.isEmpty || userId == DatabaseService.localProfileId) {
+      return SyncResult.offline('Local-only profile does not sync to cloud.');
+    }
+    if (!_transport.isReady || _transport.currentUserId == null) {
+      return SyncResult.offline(
+          'Not signed in to Supabase. Cloud sync skipped.');
     }
 
-    final activeUserId = supabase.auth.currentUser!.id;
+    final activeUserId = _transport.currentUserId!;
     if (activeUserId != userId) {
       return SyncResult.offline('User session mismatch.');
     }
 
     try {
-      final lastSyncedAt = await DatabaseService.instance.getLastSyncedAt(userId: activeUserId);
+      // 0. COMPLETE ANY PENDING CLOUD WIPE FROM A DISCONNECTED DELETE
+      final pendingWipe =
+          await _dbService.getCloudWipeMode(userId: activeUserId);
+      if (pendingWipe == 'purge_all') {
+        await _transport.deleteAllUserTransactions(userId: activeUserId);
+        await _dbService.deleteUserDataLocally(userId: activeUserId);
+        await _dbService.clearSyncMeta(userId: activeUserId);
+        return const SyncResult(
+          success: true,
+          message: 'Completed pending local & cloud data deletion.',
+        );
+      } else if (pendingWipe == 'cloud_only') {
+        await _transport.deleteAllUserTransactions(userId: activeUserId);
+        await _dbService.setCloudWipeMode(userId: activeUserId, mode: null);
+      }
+
+      final lastSyncedAt =
+          await _dbService.getLastSyncedAt(userId: activeUserId);
       final syncCycleStartTime = DateTime.now().toUtc().toIso8601String();
 
-      // 1. PUSH PHASE: upload unsynced local rows
-      final unsynced = await DatabaseService.instance.getUnsyncedTransactions(
+      // 1. PUSH PHASE: upload sync-eligible unsynced local rows (includes deleted=1 rows)
+      final unsynced = await _dbService.getUnsyncedTransactions(
         userId: activeUserId,
         lastSyncedAt: lastSyncedAt,
       );
 
       int pushed = 0;
+      int rejected = 0;
       if (unsynced.isNotEmpty) {
-        final payload = unsynced.map((t) => t.toSupabaseMap()).toList();
-        await supabase.from('transactions').upsert(payload);
-        pushed = unsynced.length;
+        final rawPayload = unsynced.map((t) => t.toSupabaseMap()).toList();
+        final validated = validateOutgoingPayloads(rawPayload);
+        rejected = validated.rejectedCount;
+        if (validated.valid.isNotEmpty) {
+          await _transport.upsertTransactions(validated.valid);
+          pushed = validated.valid.length;
+        }
       }
 
       // 2. PULL PHASE: fetch remote changes since lastSyncedAt
-      final remoteRows = await supabase
-          .from('transactions')
-          .select()
-          .eq('user_id', activeUserId)
-          .gt('updated_at', lastSyncedAt);
+      final remoteRows = await _transport.fetchTransactionsUpdatedAfter(
+        userId: activeUserId,
+        afterIso: lastSyncedAt,
+      );
+
+      // Abort immediately if the user logged out or switched accounts mid-sync
+      if (!_transport.isReady || _transport.currentUserId != activeUserId) {
+        return SyncResult.offline(
+            'Sync aborted: user signed out or switched accounts.');
+      }
 
       int pulled = 0;
-      for (final raw in (remoteRows as List)) {
-        final remoteTxn = TransactionModel.fromMap(raw as Map<String, dynamic>);
-        final localTxn = await DatabaseService.instance.getTransactionById(remoteTxn.id);
+      for (final raw in remoteRows) {
+        final remoteTxn = TransactionModel.fromMap(raw);
+        if (remoteTxn.userId != activeUserId) {
+          continue; // Strict tenant isolation guard
+        }
+        final localTxn = await _dbService.getTransactionById(remoteTxn.id);
 
         if (localTxn == null) {
-          await DatabaseService.instance.upsertMergedTransaction(remoteTxn);
+          await _dbService.upsertMergedTransaction(remoteTxn);
           pulled++;
-        } else {
-          // Last-Write-Wins Merge
-          final localUpdated = DateTime.tryParse(localTxn.updatedAt) ?? DateTime.fromMillisecondsSinceEpoch(0);
-          final remoteUpdated = DateTime.tryParse(remoteTxn.updatedAt) ?? DateTime.fromMillisecondsSinceEpoch(0);
+        } else if (localTxn.userId == activeUserId) {
+          // Last-Write-Wins Merge (never overwrite another user's record)
+          final localUpdated = DateTime.tryParse(localTxn.updatedAt) ??
+              DateTime.fromMillisecondsSinceEpoch(0);
+          final remoteUpdated = DateTime.tryParse(remoteTxn.updatedAt) ??
+              DateTime.fromMillisecondsSinceEpoch(0);
 
           if (remoteUpdated.isAfter(localUpdated)) {
-            await DatabaseService.instance.upsertMergedTransaction(remoteTxn);
+            await _dbService.upsertMergedTransaction(remoteTxn);
             pulled++;
           }
         }
       }
 
+      if (!_transport.isReady || _transport.currentUserId != activeUserId) {
+        return SyncResult.offline('Sync aborted: account session changed.');
+      }
+
       // 3. UPDATE SYNC TIMESTAMP
-      await DatabaseService.instance.setLastSyncedAt(
+      await _dbService.setLastSyncedAt(
         userId: activeUserId,
         timestamp: syncCycleStartTime,
       );
@@ -183,27 +329,101 @@ class SyncService {
         success: true,
         pushedCount: pushed,
         pulledCount: pulled,
-        message: 'Sync complete ($pushed pushed, $pulled pulled).',
+        rejectedCount: rejected,
+        message: rejected > 0
+            ? 'Sync complete ($pushed pushed, $pulled pulled, $rejected rejected).'
+            : 'Sync complete ($pushed pushed, $pulled pulled).',
       );
     } catch (e) {
-      return SyncResult.offline('Network or server error during sync: ${e.toString()}');
+      return SyncResult.offline(
+          'Network or server error during sync: ${e.toString()}');
     }
   }
 
-  /// Deletes all cloud transactions belonging to the current user
-  Future<bool> deleteMyCloudData({required String userId}) async {
-    final supabase = client;
-    if (supabase == null || supabase.auth.currentUser == null) return false;
+  /// Explicitly deletes ONLY cloud copies belonging to [userId], while retaining
+  /// local records marked as local-only (`sync_enabled = 0`) so they are not re-uploaded.
+  Future<CloudDeleteResult> deleteMyCloudData({required String userId}) async {
+    if (!_transport.isReady || _transport.currentUserId != userId) {
+      return const CloudDeleteResult(
+        success: false,
+        message: 'Sign in required to delete cloud data.',
+      );
+    }
+
+    // Atomically mark local rows local-only and persist pending cloud wipe BEFORE network call
+    // so an interrupted connection cannot cause retained local rows to re-upload later.
+    await _dbService.beginCloudOnlyWipe(userId: userId);
 
     try {
-      await supabase.from('transactions').delete().eq('user_id', userId);
-      await DatabaseService.instance.setLastSyncedAt(
-        userId: userId,
-        timestamp: '1970-01-01T00:00:00.000Z',
+      await _transport.deleteAllUserTransactions(userId: userId);
+      await _dbService.setCloudWipeMode(userId: userId, mode: null);
+      return const CloudDeleteResult(
+        success: true,
+        message: 'Cloud data deleted. Local records retained as local-only.',
       );
-      return true;
-    } catch (_) {
-      return false;
+    } catch (e) {
+      return CloudDeleteResult(
+        success: false,
+        pendingCloudRetry: true,
+        message:
+            'Network interrupted while deleting cloud data. Local records are retained as local-only and cloud wipe will finish on retry (${e.toString()}).',
+      );
     }
+  }
+
+  /// Permanently deletes BOTH local and cloud financial data for [userId] (or local unassigned rows if offline-only).
+  /// Safe against mid-flight network disconnects: hides local rows immediately and retries cloud purge on next sync.
+  Future<CloudDeleteResult> deleteAllFinancialData({String? userId}) async {
+    if (userId == null || userId.isEmpty) {
+      await _dbService.deleteUnassignedLocalData();
+      return const CloudDeleteResult(
+        success: true,
+        message: 'All local financial data deleted.',
+      );
+    }
+
+    if (!_isInitialized) {
+      await _dbService.deleteUserDataLocally(userId: userId);
+      await _dbService.clearSyncMeta(userId: userId);
+      return const CloudDeleteResult(
+        success: true,
+        message: 'All local financial data deleted.',
+      );
+    }
+
+    await _dbService.beginPurgeAllWipe(userId: userId);
+
+    if (!_transport.isReady || _transport.currentUserId != userId) {
+      return const CloudDeleteResult(
+        success: false,
+        pendingCloudRetry: true,
+        message:
+            'Local records cleared. Sign in online to finish deleting cloud copies.',
+      );
+    }
+
+    try {
+      await _transport.deleteAllUserTransactions(userId: userId);
+      await _dbService.deleteUserDataLocally(userId: userId);
+      await _dbService.clearSyncMeta(userId: userId);
+      return const CloudDeleteResult(
+        success: true,
+        message: 'All local and cloud financial data permanently deleted.',
+      );
+    } catch (e) {
+      return CloudDeleteResult(
+        success: false,
+        pendingCloudRetry: true,
+        message:
+            'Local records cleared; network interrupted deleting cloud copy. Cloud wipe will finish on next sync (${e.toString()}).',
+      );
+    }
+  }
+
+  /// Explicitly re-enables cloud sync on retained active local-only rows and uploads them.
+  Future<SyncResult> reEnableCloudSyncAndUpload(
+      {required String userId}) async {
+    await _dbService.enableCloudSyncForLocalRows(userId: userId);
+    return syncNow(userId: userId);
   }
 }

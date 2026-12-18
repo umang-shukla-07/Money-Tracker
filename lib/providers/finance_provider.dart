@@ -16,9 +16,13 @@ class FinanceProvider extends ChangeNotifier {
   // Multi-user & Sync state
   String? _currentUserId;
   String? _currentUserEmail;
+  int _authEpoch = 0;
   bool _isSyncing = false;
   String _lastSyncedAt = 'Never';
   int _pendingSyncCount = 0;
+  int _localOnlyCount = 0;
+  int _localProfileTxCount = 0;
+  String? _pendingCloudWipeMode;
 
   // Filter state
   String _searchQuery = '';
@@ -27,6 +31,7 @@ class FinanceProvider extends ChangeNotifier {
 
   List<TransactionModel> get allTransactions => _allTransactions;
   bool get hasGeminiApiKey => _hasGeminiApiKey;
+  String get selectedAmountRange => _selectedAmountRange;
 
   // Sync getters
   String? get currentUserId => _currentUserId;
@@ -35,6 +40,10 @@ class FinanceProvider extends ChangeNotifier {
   bool get isSyncing => _isSyncing;
   String get lastSyncedAt => _lastSyncedAt;
   int get pendingSyncCount => _pendingSyncCount;
+  int get localOnlyCount => _localOnlyCount;
+  int get localProfileTransactionCount => _localProfileTxCount;
+  String? get pendingCloudWipeMode => _pendingCloudWipeMode;
+  bool get hasPendingCloudWipe => _pendingCloudWipeMode != null;
 
   List<TransactionModel> get transactions {
     return _allTransactions.where((t) {
@@ -52,8 +61,10 @@ class FinanceProvider extends ChangeNotifier {
       }
       // 3. Amount Range
       if (_selectedAmountRange == 'under_500' && t.amount > 50000) return false;
-      if (_selectedAmountRange == '500_to_5000' && (t.amount <= 50000 || t.amount > 500000)) return false;
-      if (_selectedAmountRange == 'over_5000' && t.amount <= 500000) return false;
+      if (_selectedAmountRange == '500_to_5000' &&
+          (t.amount <= 50000 || t.amount > 500000)) return false;
+      if (_selectedAmountRange == 'over_5000' && t.amount <= 500000)
+        return false;
       if (_selectedAmountRange == 'income' && !t.isCredit) return false;
 
       return true;
@@ -92,8 +103,10 @@ class FinanceProvider extends ChangeNotifier {
     return map;
   }
 
-  FinanceProvider() {
-    init();
+  FinanceProvider({bool autoInit = true}) {
+    if (autoInit) {
+      init();
+    }
   }
 
   Future<void> init() async {
@@ -105,8 +118,10 @@ class FinanceProvider extends ChangeNotifier {
   Future<void> initSync() async {
     final configured = await SyncService.instance.initialize();
     if (configured) {
-      _currentUserId = SyncService.instance.currentUserId ?? await SecurityService.instance.getCachedUserId();
-      _currentUserEmail = SyncService.instance.currentUserEmail ?? await SecurityService.instance.getCachedUserEmail();
+      _currentUserId = SyncService.instance.currentUserId ??
+          await SecurityService.instance.getCachedUserId();
+      _currentUserEmail = SyncService.instance.currentUserEmail ??
+          await SecurityService.instance.getCachedUserEmail();
     } else {
       _currentUserId = await SecurityService.instance.getCachedUserId();
       _currentUserEmail = await SecurityService.instance.getCachedUserEmail();
@@ -116,7 +131,8 @@ class FinanceProvider extends ChangeNotifier {
 
   Future<void> _refreshSyncMeta() async {
     if (_currentUserId != null && _currentUserId!.isNotEmpty) {
-      final syncTime = await DatabaseService.instance.getLastSyncedAt(userId: _currentUserId!);
+      final syncTime = await DatabaseService.instance
+          .getLastSyncedAt(userId: _currentUserId!);
       if (syncTime == '1970-01-01T00:00:00.000Z') {
         _lastSyncedAt = 'Never';
       } else {
@@ -132,60 +148,116 @@ class FinanceProvider extends ChangeNotifier {
         userId: _currentUserId,
         lastSyncedAt: syncTime,
       );
+      _localOnlyCount = await DatabaseService.instance
+          .getLocalOnlyCount(userId: _currentUserId);
+      _pendingCloudWipeMode = await DatabaseService.instance
+          .getCloudWipeMode(userId: _currentUserId!);
     } else {
       _lastSyncedAt = 'Never';
       _pendingSyncCount = 0;
+      _localOnlyCount = 0;
+      _pendingCloudWipeMode = null;
     }
+    _localProfileTxCount =
+        await DatabaseService.instance.getLocalProfileTransactionCount();
     notifyListeners();
   }
 
   Future<bool> configureSupabase(String url, String anonKey) async {
     await SecurityService.instance.setSupabaseUrl(url);
     await SecurityService.instance.setSupabaseAnonKey(anonKey);
-    final ok = await SyncService.instance.initialize(customUrl: url, customAnonKey: anonKey);
+    final ok = await SyncService.instance
+        .initialize(customUrl: url, customAnonKey: anonKey);
     await _refreshSyncMeta();
     notifyListeners();
     return ok;
   }
 
   Future<bool> signInWithSupabase(String email, String password) async {
-    final res = await SyncService.instance.signIn(email: email, password: password);
+    final res =
+        await SyncService.instance.signIn(email: email, password: password);
     if (res?.user != null) {
+      _authEpoch++;
       final uid = res!.user!.id;
       _currentUserId = uid;
       _currentUserEmail = res.user!.email;
-      // Stamp user_id on unassigned local transactions
-      await DatabaseService.instance.stampUserIdOnLocalRows(uid);
+      // Do NOT automatically claim local_profile rows; load ONLY this account's records.
       await loadData();
-      // Background auto-sync after sign in
-      syncNow();
+      // Sync ONLY this account's scoped data
+      await syncNow();
       return true;
     }
     return false;
   }
 
+  /// Explicit user decision to import local-only profile transactions into the active account.
+  Future<int> importLocalProfileToCurrentAccount() async {
+    if (!isSignedIn) return 0;
+    final moved = await DatabaseService.instance
+        .transferLocalProfileToUser(_currentUserId!);
+    await loadData();
+    if (moved > 0) {
+      await syncNow();
+    }
+    return moved;
+  }
+
   Future<void> signOutSupabase() async {
+    _authEpoch++;
     await SyncService.instance.signOut();
     _currentUserId = null;
     _currentUserEmail = null;
+    _isSyncing = false;
     _lastSyncedAt = 'Never';
     _pendingSyncCount = 0;
+    _localOnlyCount = 0;
+    _pendingCloudWipeMode = null;
     await loadData();
   }
 
   Future<SyncResult> syncNow() async {
-    if (_currentUserId == null || _currentUserId!.isEmpty) {
+    if (!isSignedIn) {
       return SyncResult.offline('Please sign in to sync with Supabase.');
     }
+    final expectedUserId = _currentUserId!;
+    final epoch = _authEpoch;
     _isSyncing = true;
     notifyListeners();
 
     try {
-      final result = await SyncService.instance.syncNow(userId: _currentUserId!);
-      // Reload local data to reflect any pulled changes
-      _allTransactions = await DatabaseService.instance.getAllTransactions(userId: _currentUserId);
-      _reviewQueue = await DatabaseService.instance.getReviewQueue(userId: _currentUserId);
+      final result = await SyncService.instance.syncNow(userId: expectedUserId);
+      // Guard against account switch or logout while sync was in-flight
+      if (epoch != _authEpoch || _currentUserId != expectedUserId) {
+        return SyncResult.offline(
+            'Sync canceled due to logout or account change.');
+      }
+      _allTransactions = await DatabaseService.instance
+          .getAllTransactions(userId: expectedUserId);
+      _reviewQueue =
+          await DatabaseService.instance.getReviewQueue(userId: expectedUserId);
       await _refreshSyncMeta();
+      return result;
+    } finally {
+      if (epoch == _authEpoch) {
+        _isSyncing = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<CloudDeleteResult> deleteCloudData() async {
+    if (_currentUserId == null || _currentUserId!.isEmpty) {
+      return const CloudDeleteResult(
+        success: false,
+        message: 'Sign in required to delete cloud data.',
+      );
+    }
+    _isSyncing = true;
+    notifyListeners();
+    try {
+      final result =
+          await SyncService.instance.deleteMyCloudData(userId: _currentUserId!);
+      await loadData();
       return result;
     } finally {
       _isSyncing = false;
@@ -193,16 +265,35 @@ class FinanceProvider extends ChangeNotifier {
     }
   }
 
-  Future<bool> deleteCloudData() async {
-    if (_currentUserId == null || _currentUserId!.isEmpty) return false;
+  Future<CloudDeleteResult> deleteAllFinancialData() async {
     _isSyncing = true;
     notifyListeners();
     try {
-      final ok = await SyncService.instance.deleteMyCloudData(userId: _currentUserId!);
-      if (ok) {
-        await _refreshSyncMeta();
-      }
-      return ok;
+      final result = await SyncService.instance
+          .deleteAllFinancialData(userId: _currentUserId);
+      await loadData();
+      return result;
+    } finally {
+      _isSyncing = false;
+      notifyListeners();
+    }
+  }
+
+  Future<SyncResult> reEnableCloudSyncAndUpload() async {
+    if (_currentUserId == null || _currentUserId!.isEmpty) {
+      return SyncResult.offline('Please sign in to re-enable cloud sync.');
+    }
+    _isSyncing = true;
+    notifyListeners();
+    try {
+      final result = await SyncService.instance
+          .reEnableCloudSyncAndUpload(userId: _currentUserId!);
+      _allTransactions = await DatabaseService.instance
+          .getAllTransactions(userId: _currentUserId);
+      _reviewQueue =
+          await DatabaseService.instance.getReviewQueue(userId: _currentUserId);
+      await _refreshSyncMeta();
+      return result;
     } finally {
       _isSyncing = false;
       notifyListeners();
@@ -228,8 +319,10 @@ class FinanceProvider extends ChangeNotifier {
     _isLoading = true;
     notifyListeners();
 
-    _allTransactions = await DatabaseService.instance.getAllTransactions(userId: _currentUserId);
-    _reviewQueue = await DatabaseService.instance.getReviewQueue(userId: _currentUserId);
+    _allTransactions = await DatabaseService.instance
+        .getAllTransactions(userId: _currentUserId);
+    _reviewQueue =
+        await DatabaseService.instance.getReviewQueue(userId: _currentUserId);
     await _refreshSyncMeta();
 
     _isLoading = false;
@@ -237,7 +330,11 @@ class FinanceProvider extends ChangeNotifier {
   }
 
   Future<void> confirmReview(String id, {String? categoryName}) async {
-    await DatabaseService.instance.confirmReview(id, categoryName: categoryName);
+    await DatabaseService.instance.confirmReview(
+      id,
+      categoryName: categoryName,
+      userId: _currentUserId,
+    );
     await loadData();
     if (isSignedIn) {
       // Auto-sync after edit
@@ -245,41 +342,50 @@ class FinanceProvider extends ChangeNotifier {
     }
   }
 
-  /// Parses CSV statement through StatementParserService and inserts deduplicated rows
-  Future<Map<String, int>> importStatement(String csvContent, {BankFormat? format}) async {
-    final parsed = StatementParserService.parseCsv(csvContent, forceFormat: format);
-    int imported = 0;
-    int duplicates = 0;
-
-    for (final txn in parsed) {
-      final res = await DatabaseService.instance.insertTransaction(txn, userId: _currentUserId);
-      if (res > 0) {
-        imported++;
-      } else {
-        duplicates++;
-      }
-    }
-
+  Future<void> deleteTransaction(String id) async {
+    await DatabaseService.instance
+        .softDeleteTransaction(id, userId: _currentUserId);
     await loadData();
-    if (isSignedIn && imported > 0) {
-      // Auto-sync after import
+    if (isSignedIn) {
       syncNow();
     }
-    return {
-      'total': parsed.length,
-      'imported': imported,
-      'duplicates': duplicates,
-    };
+  }
+
+  /// Parses CSV statement through StatementParserService and inserts deduplicated rows atomically.
+  /// Throws [FormatException] if no valid transactions can be parsed from the file.
+  Future<Map<String, int>> importStatement(String csvContent,
+      {BankFormat? format}) async {
+    final parsed =
+        StatementParserService.parseCsv(csvContent, forceFormat: format);
+    if (parsed.isEmpty) {
+      throw const FormatException(
+        'No valid transactions found in this file. Please verify the CSV/TXT structure and selected bank format.',
+      );
+    }
+
+    final stats = await DatabaseService.instance.insertTransactionsBatch(
+      parsed,
+      userId: _currentUserId,
+    );
+
+    await loadData();
+    if (isSignedIn && (stats['imported'] ?? 0) > 0) {
+      // Auto-sync after confirmed import
+      syncNow();
+    }
+    return stats;
   }
 
   /// Queries Gemini AI when API key is set; falls back to local QueryEngine if no key or offline
   Future<String> askQuery(String query) async {
     if (_hasGeminiApiKey) {
       final contextBuffer = StringBuffer();
-      contextBuffer.writeln('Total Income: ₹$totalIncome, Total Expenses: ₹$totalExpense, Net Savings: ₹$netFlow');
+      contextBuffer.writeln(
+          'Total Income: ₹$totalIncome, Total Expenses: ₹$totalExpense, Net Savings: ₹$netFlow');
       contextBuffer.writeln('Recent Transactions:');
       for (final t in _allTransactions.take(25)) {
-        contextBuffer.writeln('${t.date} | ${t.cleanMerchantName} | ${t.formattedAmount} | ${t.categoryName}');
+        contextBuffer.writeln(
+            '${t.date} | ${t.cleanMerchantName} | ${t.formattedAmount} | ${t.categoryName}');
       }
 
       final aiResponse = await GeminiService.instance.askFinancialQuestion(
