@@ -52,6 +52,15 @@ CREATE TABLE IF NOT EXISTS transactions (
 );
 
 -- 4. PERFORMANCE & SYNC INDEXES
+CREATE INDEX IF NOT EXISTS idx_categories_user_id
+    ON categories(user_id);
+
+CREATE INDEX IF NOT EXISTS idx_merchant_rules_user_id
+    ON merchant_rules(user_id);
+
+CREATE INDEX IF NOT EXISTS idx_transactions_category_id
+    ON transactions(category_id);
+
 CREATE INDEX IF NOT EXISTS idx_transactions_user_updated 
     ON transactions(user_id, updated_at DESC);
 
@@ -80,8 +89,8 @@ CREATE POLICY "User transactions isolation"
     ON transactions
     FOR ALL
     TO authenticated
-    USING (user_id IS NOT NULL AND auth.uid() = user_id)
-    WITH CHECK (user_id IS NOT NULL AND auth.uid() = user_id);
+    USING (user_id IS NOT NULL AND (select auth.uid()) = user_id)
+    WITH CHECK (user_id IS NOT NULL AND (select auth.uid()) = user_id);
 
 -- Categories Policies (System defaults readable by authenticated users, mutations strictly scoped to owner)
 DROP POLICY IF EXISTS "Read categories policy" ON categories;
@@ -89,15 +98,31 @@ CREATE POLICY "Read categories policy"
     ON categories
     FOR SELECT
     TO authenticated
-    USING (user_id IS NULL OR auth.uid() = user_id);
+    USING (user_id IS NULL OR (select auth.uid()) = user_id);
 
 DROP POLICY IF EXISTS "Manage user categories" ON categories;
-CREATE POLICY "Manage user categories"
+DROP POLICY IF EXISTS "Insert user categories" ON categories;
+DROP POLICY IF EXISTS "Update user categories" ON categories;
+DROP POLICY IF EXISTS "Delete user categories" ON categories;
+
+CREATE POLICY "Insert user categories"
     ON categories
-    FOR ALL
+    FOR INSERT
     TO authenticated
-    USING (user_id IS NOT NULL AND auth.uid() = user_id)
-    WITH CHECK (user_id IS NOT NULL AND auth.uid() = user_id);
+    WITH CHECK (user_id IS NOT NULL AND (select auth.uid()) = user_id);
+
+CREATE POLICY "Update user categories"
+    ON categories
+    FOR UPDATE
+    TO authenticated
+    USING (user_id IS NOT NULL AND (select auth.uid()) = user_id)
+    WITH CHECK (user_id IS NOT NULL AND (select auth.uid()) = user_id);
+
+CREATE POLICY "Delete user categories"
+    ON categories
+    FOR DELETE
+    TO authenticated
+    USING (user_id IS NOT NULL AND (select auth.uid()) = user_id);
 
 -- Merchant Rules Policies (System defaults readable by authenticated users, mutations strictly scoped to owner)
 DROP POLICY IF EXISTS "Read merchant rules policy" ON merchant_rules;
@@ -105,15 +130,31 @@ CREATE POLICY "Read merchant rules policy"
     ON merchant_rules
     FOR SELECT
     TO authenticated
-    USING (user_id IS NULL OR auth.uid() = user_id);
+    USING (user_id IS NULL OR (select auth.uid()) = user_id);
 
 DROP POLICY IF EXISTS "Manage user merchant rules" ON merchant_rules;
-CREATE POLICY "Manage user merchant rules"
+DROP POLICY IF EXISTS "Insert user merchant rules" ON merchant_rules;
+DROP POLICY IF EXISTS "Update user merchant rules" ON merchant_rules;
+DROP POLICY IF EXISTS "Delete user merchant rules" ON merchant_rules;
+
+CREATE POLICY "Insert user merchant rules"
     ON merchant_rules
-    FOR ALL
+    FOR INSERT
     TO authenticated
-    USING (user_id IS NOT NULL AND auth.uid() = user_id)
-    WITH CHECK (user_id IS NOT NULL AND auth.uid() = user_id);
+    WITH CHECK (user_id IS NOT NULL AND (select auth.uid()) = user_id);
+
+CREATE POLICY "Update user merchant rules"
+    ON merchant_rules
+    FOR UPDATE
+    TO authenticated
+    USING (user_id IS NOT NULL AND (select auth.uid()) = user_id)
+    WITH CHECK (user_id IS NOT NULL AND (select auth.uid()) = user_id);
+
+CREATE POLICY "Delete user merchant rules"
+    ON merchant_rules
+    FOR DELETE
+    TO authenticated
+    USING (user_id IS NOT NULL AND (select auth.uid()) = user_id);
 
 -- 6. SYSTEM DEFAULT CATEGORIES SEED DATA
 INSERT INTO categories (id, name, icon, color, is_system, description)
