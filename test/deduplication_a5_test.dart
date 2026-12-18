@@ -253,7 +253,7 @@ void main() {
         'sync_enabled': 1,
       });
 
-      await DatabaseService.upgradeSchema(legacyDb, 5, 6);
+      await DatabaseService.upgradeSchema(legacyDb, 5, 7);
 
       // Existing transaction ID is preserved and fingerprint backfilled
       final migratedRows = await legacyDb.query('transactions',

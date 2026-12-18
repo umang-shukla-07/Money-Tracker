@@ -13,6 +13,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Install SQLite runtime for tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsqlite3-0 libsqlite3-dev
+          if [ ! -e /usr/lib/x86_64-linux-gnu/libsqlite3.so ] && [ -e /usr/lib/x86_64-linux-gnu/libsqlite3.so.0 ]; then
+            sudo ln -s /usr/lib/x86_64-linux-gnu/libsqlite3.so.0 /usr/lib/x86_64-linux-gnu/libsqlite3.so
+          fi
+
       - name: Set up Java JDK
         uses: actions/setup-java@v4
         with:
@@ -29,10 +37,41 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build Android APK
+      - name: Analyze code
+        run: flutter analyze
+
+      - name: Run automated tests
+        run: flutter test
+
+      - name: Decode Android release keystore & configure signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          ALIAS: ${{ secrets.ALIAS }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$ALIAS" ] || [ -z "$STORE_PASSWORD" ]; then
+            echo "::error::Missing required GitHub Secrets (KEYSTORE_BASE64, ALIAS, STORE_PASSWORD). See README.md for release signing setup."
+            exit 1
+          fi
+          EFFECTIVE_KEY_PASSWORD="${KEY_PASSWORD:-$STORE_PASSWORD}"
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/release-keystore.jks
+          cat <<EOF > android/key.properties
+          storePassword=$STORE_PASSWORD
+          keyPassword=$EFFECTIVE_KEY_PASSWORD
+          keyAlias=$ALIAS
+          storeFile=release-keystore.jks
+          EOF
+
+      - name: Build Signed Release APK
         run: flutter build apk --release
 
-      - name: Upload APK Artifact
+      - name: Clean up signing secrets from runner workspace
+        if: always()
+        run: |
+          rm -f android/app/release-keystore.jks android/key.properties
+
+      - name: Upload Signed Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: LedgerLens-Flutter-Release-APK

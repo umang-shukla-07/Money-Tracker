@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS transactions (
     bank_reference TEXT,
     balance BIGINT,
     bank_format TEXT,
+    source TEXT NOT NULL DEFAULT 'statement' CHECK (source IN ('statement', 'manual', 'sms')),
     notes TEXT,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
     deleted BOOLEAN NOT NULL DEFAULT false,

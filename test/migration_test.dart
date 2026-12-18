@@ -88,8 +88,8 @@ void main() {
         'bank_format': 'HDFC',
       });
 
-      // 2. Perform v1 -> v6 upgrade migration using DatabaseService.upgradeSchema
-      await DatabaseService.upgradeSchema(db, 1, 6);
+      // 2. Perform v1 -> v7 upgrade migration using DatabaseService.upgradeSchema
+      await DatabaseService.upgradeSchema(db, 1, 7);
 
       // 3. Verify data preservation and explicit local_profile ownership
       final rows = await db.query('transactions', orderBy: 'date ASC');
@@ -117,7 +117,7 @@ void main() {
     test(
         'A4: Authenticated accounts never access local_profile rows unless explicitly imported',
         () async {
-      await DatabaseService.upgradeSchema(db, 1, 6);
+      await DatabaseService.upgradeSchema(db, 1, 7);
       final dbService = DatabaseService.withDatabase(db);
 
       const accountA = 'user_sibling_alpha_111';
@@ -199,7 +199,7 @@ void main() {
     test(
         'Multi-user isolation: User A queries never return User B transactions',
         () async {
-      await DatabaseService.upgradeSchema(db, 1, 6);
+      await DatabaseService.upgradeSchema(db, 1, 7);
 
       const siblingA = 'sibling_alpha_uuid';
       const siblingB = 'sibling_beta_uuid';
@@ -347,6 +347,34 @@ void main() {
         }),
         throwsA(isA<DatabaseException>()),
       );
+    });
+
+    test(
+        'Phase 3: v1 -> v7 full upgrade preserves all existing transactions and adds source column',
+        () async {
+      await db.insert('transactions', {
+        'id': 'legacy_v1_row',
+        'date': '2026-09-15',
+        'amount': 99000,
+        'direction': 'debit',
+        'raw_description': 'UPI/998877/Zomato',
+        'clean_merchant_name': 'Zomato',
+        'category_name': 'Food & Dining',
+        'confidence': 0.92,
+        'review_status': 'auto',
+        'hash': 'h_zomato_legacy',
+      });
+
+      await DatabaseService.upgradeSchema(db, 1, 7);
+
+      final rows = await db
+          .query('transactions', where: 'id = ?', whereArgs: ['legacy_v1_row']);
+      expect(rows.length, 1);
+      expect(rows.first['clean_merchant_name'], 'Zomato');
+      expect(rows.first['amount'], 99000);
+      expect(rows.first['source'], 'statement');
+      expect(rows.first['user_id'], DatabaseService.localProfileId);
+      expect(rows.first['fingerprint'], 'h_zomato_legacy');
     });
   });
 }

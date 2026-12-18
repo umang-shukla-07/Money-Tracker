@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../providers/finance_provider.dart';
 import '../services/security_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/quick_add_sheet.dart';
 import 'dashboard_screen.dart';
 import 'transactions_screen.dart';
 import 'review_screen.dart';
@@ -174,11 +175,38 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
       const SettingsScreen(),
     ];
 
+    final showQuickAdd = _currentIndex <= 2;
+
     return Scaffold(
       body: IndexedStack(
         index: _currentIndex,
         children: pages,
       ),
+      floatingActionButton: showQuickAdd
+          ? FloatingActionButton(
+              onPressed: () async {
+                final saved = await showModalBottomSheet<bool>(
+                  context: context,
+                  isScrollControlled: true,
+                  backgroundColor: AppTheme.surface,
+                  shape: const RoundedRectangleBorder(
+                    borderRadius:
+                        BorderRadius.vertical(top: Radius.circular(20)),
+                  ),
+                  builder: (_) => const QuickAddSheet(),
+                );
+                if (saved == true && context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Manual transaction saved.')),
+                  );
+                }
+              },
+              backgroundColor: AppTheme.primary,
+              foregroundColor: Colors.black,
+              tooltip: 'Quick-Add Manual Entry',
+              child: const Icon(Icons.add),
+            )
+          : null,
       bottomNavigationBar: Container(
         decoration: const BoxDecoration(
           color: AppTheme.background,

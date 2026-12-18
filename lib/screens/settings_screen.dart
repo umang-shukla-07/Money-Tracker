@@ -1,7 +1,11 @@
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/finance_provider.dart';
 import '../services/security_service.dart';
+import '../services/sms_ingestion_service.dart';
 import '../theme/app_theme.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -25,6 +29,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   bool _isSigningIn = false;
   bool _obscurePassword = true;
+  bool _isScanningSms = false;
+  bool _isBackupBusy = false;
 
   @override
   void initState() {
@@ -520,6 +526,270 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Future<void> _scanBankSms() async {
+    setState(() => _isScanningSms = true);
+    try {
+      final summary =
+          await context.read<FinanceProvider>().scanBankSms(daysBack: 30);
+      if (!mounted) return;
+      final extraReview = summary.reviewQueueCount > 0
+          ? ' (${summary.reviewQueueCount} flagged for Review)'
+          : '';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${summary.message}$extraReview'),
+          backgroundColor: summary.permissionDenied ? AppTheme.expense : null,
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('SMS scan failed: $e'),
+            backgroundColor: AppTheme.expense,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isScanningSms = false);
+    }
+  }
+
+  void _showExportBackupDialog() {
+    final passCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+    String? errText;
+
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              backgroundColor: AppTheme.surface,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16)),
+              title: const Text('Export Encrypted Backup',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Your SQLite database will be encrypted with AES-256-GCM before opening the share sheet. Remember this passphrase — there is no recovery without it.',
+                    style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: passCtrl,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Backup Passphrase (min 6 chars)',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: confirmCtrl,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Confirm Passphrase',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  if (errText != null) ...[
+                    const SizedBox(height: 8),
+                    Text(errText!,
+                        style: const TextStyle(
+                            fontSize: 11, color: AppTheme.expense)),
+                  ],
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancel',
+                      style: TextStyle(color: AppTheme.textMuted)),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.primary,
+                    foregroundColor: Colors.black,
+                  ),
+                  onPressed: () async {
+                    final pass = passCtrl.text;
+                    if (pass.length < 6) {
+                      setDialogState(() => errText =
+                          'Passphrase must be at least 6 characters.');
+                      return;
+                    }
+                    if (pass != confirmCtrl.text) {
+                      setDialogState(
+                          () => errText = 'Passphrases do not match.');
+                      return;
+                    }
+                    final finance = context.read<FinanceProvider>();
+                    if (ctx.mounted) Navigator.pop(ctx);
+
+                    setState(() => _isBackupBusy = true);
+                    try {
+                      await finance.exportEncryptedBackup(pass);
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content:
+                                Text('Encrypted .llbak backup ready to share.'),
+                          ),
+                        );
+                      }
+                    } catch (e) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Backup export failed: $e'),
+                            backgroundColor: AppTheme.expense,
+                          ),
+                        );
+                      }
+                    } finally {
+                      if (mounted) setState(() => _isBackupBusy = false);
+                    }
+                  },
+                  child: const Text('Encrypt & Share',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _pickAndRestoreBackup() async {
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.any,
+      withData: true,
+    );
+    if (picked == null || picked.files.isEmpty) return;
+
+    final file = picked.files.single;
+    Uint8List? bytes = file.bytes;
+    if (bytes == null && file.path != null) {
+      bytes = await File(file.path!).readAsBytes();
+    }
+    if (bytes == null || bytes.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not read selected backup file.'),
+            backgroundColor: AppTheme.expense,
+          ),
+        );
+      }
+      return;
+    }
+
+    if (!mounted) return;
+    final passCtrl = TextEditingController();
+    String? errText;
+
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              backgroundColor: AppTheme.surface,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16)),
+              title: const Text('Restore Encrypted Backup',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Selected: ${file.name}\nRestoring replaces the local SQLite database after verifying the passphrase and backup integrity.',
+                    style: const TextStyle(
+                        fontSize: 12, color: AppTheme.textMuted),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: passCtrl,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Backup Passphrase',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  if (errText != null) ...[
+                    const SizedBox(height: 8),
+                    Text(errText!,
+                        style: const TextStyle(
+                            fontSize: 11, color: AppTheme.expense)),
+                  ],
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancel',
+                      style: TextStyle(color: AppTheme.textMuted)),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.warning,
+                    foregroundColor: Colors.black,
+                  ),
+                  onPressed: () async {
+                    final pass = passCtrl.text;
+                    if (pass.isEmpty) {
+                      setDialogState(() => errText = 'Enter the passphrase.');
+                      return;
+                    }
+                    final finance = context.read<FinanceProvider>();
+                    if (ctx.mounted) Navigator.pop(ctx);
+
+                    setState(() => _isBackupBusy = true);
+                    try {
+                      final res = await finance.restoreEncryptedBackup(
+                        encryptedBytes: bytes!,
+                        passphrase: pass,
+                      );
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Backup restored (${res.totalRows} active transactions).',
+                            ),
+                          ),
+                        );
+                      }
+                    } catch (e) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Restore failed: $e'),
+                            backgroundColor: AppTheme.expense,
+                          ),
+                        );
+                      }
+                    } finally {
+                      if (mounted) setState(() => _isBackupBusy = false);
+                    }
+                  },
+                  child: const Text('Verify & Restore',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final finance = context.watch<FinanceProvider>();
@@ -990,6 +1260,55 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
           const SizedBox(height: 20),
 
+          // Android Bank SMS Alert Ingestion
+          const Text(
+            'BANK SMS ALERTS (ON-DEVICE)',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.6,
+              color: AppTheme.textMuted,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.sms_outlined, color: AppTheme.primary),
+              title: const Text('Scan HDFC / SBI / ICICI / Axis SMS',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              subtitle: Text(
+                SmsIngestionService.instance.isSupported
+                    ? 'Reads last 30 days on-device, dedupes statements & flags low-confidence alerts'
+                    : 'Available on Android phones only',
+                style: const TextStyle(fontSize: 11, color: AppTheme.textFaint),
+              ),
+              trailing: ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppTheme.primary,
+                  foregroundColor: Colors.black,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                ),
+                onPressed: (!SmsIngestionService.instance.isSupported ||
+                        _isScanningSms)
+                    ? null
+                    : _scanBankSms,
+                child: _isScanningSms
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.black),
+                      )
+                    : const Text('Scan SMS',
+                        style: TextStyle(
+                            fontSize: 11, fontWeight: FontWeight.bold)),
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 20),
+
           // AI Configuration Section
           const Text(
             'AI ASSISTANT (OPTIONAL)',
@@ -1064,6 +1383,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             fontSize: 10,
                             fontWeight: FontWeight.bold,
                             color: AppTheme.primary)),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.lock_reset_outlined,
+                      color: AppTheme.primary),
+                  title: const Text('Export Encrypted Backup',
+                      style:
+                          TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                  subtitle: const Text(
+                      'AES-256-GCM encrypted SQLite file via share sheet',
+                      style:
+                          TextStyle(fontSize: 11, color: AppTheme.textFaint)),
+                  trailing: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppTheme.primary,
+                      side: const BorderSide(color: AppTheme.primary),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6),
+                    ),
+                    onPressed: _isBackupBusy ? null : _showExportBackupDialog,
+                    child: const Text('Export', style: TextStyle(fontSize: 11)),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.restore_page_outlined,
+                      color: AppTheme.warning),
+                  title: const Text('Restore Encrypted Backup',
+                      style:
+                          TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                  subtitle: const Text(
+                      'Decrypt and restore from a .llbak backup file',
+                      style:
+                          TextStyle(fontSize: 11, color: AppTheme.textFaint)),
+                  trailing: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppTheme.warning,
+                      side: const BorderSide(color: AppTheme.warning),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6),
+                    ),
+                    onPressed: _isBackupBusy ? null : _pickAndRestoreBackup,
+                    child:
+                        const Text('Restore', style: TextStyle(fontSize: 11)),
                   ),
                 ),
                 const Divider(height: 1),

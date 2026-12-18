@@ -33,10 +33,38 @@ class DatabaseService {
 
     return await openDatabase(
       path,
-      version: 6,
+      version: 7,
       onCreate: _createDB,
       onUpgrade: _onUpgradeDB,
     );
+  }
+
+  /// Resolves the on-disk SQLite database file path.
+  Future<String> getDatabaseFilePath() async {
+    if (_injectedDb != null) {
+      return _injectedDb.path;
+    }
+    final dbPath = await getDatabasesPath();
+    return p.join(dbPath, 'ledgerlens.db');
+  }
+
+  /// Flushes any WAL frames into the main SQLite file before reading raw bytes.
+  Future<void> checkpointWal() async {
+    final db = _injectedDb ?? _database;
+    if (db != null && db.isOpen) {
+      try {
+        await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE);');
+      } catch (_) {}
+    }
+  }
+
+  /// Closes the cached database handle safely (used before backup/restore swaps).
+  Future<void> closeDatabase() async {
+    if (_injectedDb != null) return;
+    if (_database != null && _database!.isOpen) {
+      await _database!.close();
+    }
+    _database = null;
   }
 
   Future<void> _createDB(Database db, int version) async {
@@ -64,6 +92,7 @@ class DatabaseService {
         bank_reference TEXT,
         balance INTEGER,
         bank_format TEXT,
+        source TEXT NOT NULL DEFAULT 'statement',
         notes TEXT,
         updated_at TEXT NOT NULL,
         deleted INTEGER NOT NULL DEFAULT 0,
@@ -237,6 +266,15 @@ class DatabaseService {
       await db.execute(
         'CREATE INDEX IF NOT EXISTS idx_tx_user_bank_ref ON transactions(user_id, bank_reference);',
       );
+    }
+    if (oldVersion < 7 && newVersion >= 7) {
+      final cols = await db.rawQuery('PRAGMA table_info(transactions);');
+      final hasSource = cols.any((c) => c['name'] == 'source');
+      if (!hasSource) {
+        await db.execute(
+          "ALTER TABLE transactions ADD COLUMN source TEXT NOT NULL DEFAULT 'statement';",
+        );
+      }
     }
   }
 
@@ -499,6 +537,113 @@ class DatabaseService {
     return fpMatch.isNotEmpty;
   }
 
+  /// Normalizes merchant labels across SMS and statement formats for cross-source dedup.
+  static Set<String> _merchantTokens(String merchant) {
+    const stopWords = {
+      'upi',
+      'pos',
+      'neft',
+      'imps',
+      'paytm',
+      'gpay',
+      'phonepe',
+      'india',
+      'pvt',
+      'ltd',
+      'private',
+      'limited',
+      'vpa',
+      'bank',
+      'card',
+      'via',
+      'for',
+      'the',
+      'and',
+      'in',
+      'at',
+      'to',
+      'from',
+    };
+    final cleaned =
+        merchant.toLowerCase().replaceAll(RegExp(r'[^a-z0-9\s]'), ' ');
+    return cleaned
+        .split(RegExp(r'\s+'))
+        .where((w) =>
+            w.length >= 2 &&
+            !stopWords.contains(w) &&
+            !RegExp(r'^\d+$').hasMatch(w))
+        .toSet();
+  }
+
+  static bool merchantsMatchForCrossSource(String a, String b) {
+    final normA = a.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    final normB = b.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    if (normA.isEmpty || normB.isEmpty) return false;
+    if (normA == normB) return true;
+    if (normA.length >= 4 && normB.contains(normA)) return true;
+    if (normB.length >= 4 && normA.contains(normB)) return true;
+
+    final tokensA = _merchantTokens(normA);
+    final tokensB = _merchantTokens(normB);
+    if (tokensA.isEmpty || tokensB.isEmpty) return false;
+    return tokensA.intersection(tokensB).isNotEmpty;
+  }
+
+  static bool datesWithinWindow(String isoA, String isoB,
+      {int maxDaysDiff = 1}) {
+    if (isoA == isoB) return true;
+    final dtA = DateTime.tryParse(isoA);
+    final dtB = DateTime.tryParse(isoB);
+    if (dtA == null || dtB == null) return false;
+    return dtA.difference(dtB).inDays.abs() <= maxDaysDiff;
+  }
+
+  static Future<Map<String, dynamic>?> _findCrossSourceMatch(
+    DatabaseExecutor exec,
+    TransactionModel txn,
+    String ownerId,
+  ) async {
+    final candidates = await exec.query(
+      'transactions',
+      columns: [
+        'id',
+        'date',
+        'clean_merchant_name',
+        'source',
+        'bank_reference'
+      ],
+      where: 'user_id = ? AND deleted = 0 AND amount = ? AND direction = ?',
+      whereArgs: [ownerId, txn.amount, txn.direction],
+    );
+    final incomingRef = txn.bankReference?.trim();
+    for (final row in candidates) {
+      final candSource =
+          row['source'] as String? ?? TransactionSources.statement;
+      final candRef = (row['bank_reference'] as String?)?.trim();
+      // If both have distinct bank references, they are proven separate purchases.
+      if (incomingRef != null &&
+          incomingRef.isNotEmpty &&
+          candRef != null &&
+          candRef.isNotEmpty &&
+          incomingRef != candRef) {
+        continue;
+      }
+      // Within SMS-only alerts lacking refs, keep existing unless cross-source or exact match already caught by fingerprint.
+      if (txn.source == TransactionSources.sms &&
+          candSource == TransactionSources.sms) {
+        continue;
+      }
+
+      final candDate = row['date'] as String? ?? '';
+      final candMerchant = row['clean_merchant_name'] as String? ?? '';
+      if (datesWithinWindow(txn.date, candDate, maxDaysDiff: 1) &&
+          merchantsMatchForCrossSource(txn.cleanMerchantName, candMerchant)) {
+        return row;
+      }
+    }
+    return null;
+  }
+
   static Future<bool> _isUncertainDuplicate(
     DatabaseExecutor exec,
     TransactionModel txn,
@@ -621,6 +766,44 @@ class DatabaseService {
         if (await _isConfirmedDuplicate(txnExecutor, toInsert, ownerId)) {
           duplicates++;
           continue;
+        }
+
+        if (await _isConfirmedDuplicate(txnExecutor, toInsert, ownerId)) {
+          duplicates++;
+          continue;
+        }
+
+        // Cross-source deduplication between SMS alerts and bank statements
+        if (toInsert.source == TransactionSources.sms) {
+          final match =
+              await _findCrossSourceMatch(txnExecutor, toInsert, ownerId);
+          if (match != null) {
+            duplicates++;
+            continue;
+          }
+        } else if (toInsert.source == TransactionSources.statement) {
+          final match =
+              await _findCrossSourceMatch(txnExecutor, toInsert, ownerId);
+          if (match != null && match['source'] == TransactionSources.sms) {
+            await txnExecutor.update(
+              'transactions',
+              {
+                'date': toInsert.date,
+                'raw_description': toInsert.rawDescription,
+                'hash': toInsert.hash,
+                'fingerprint': toInsert.fingerprint,
+                'bank_reference': toInsert.bankReference,
+                'balance': toInsert.balance,
+                'bank_format': toInsert.bankFormat,
+                'source': TransactionSources.statement,
+                'updated_at': now,
+              },
+              where: 'id = ? AND user_id = ?',
+              whereArgs: [match['id'], ownerId],
+            );
+            duplicates++;
+            continue;
+          }
         }
 
         if (flagUncertainDuplicates &&

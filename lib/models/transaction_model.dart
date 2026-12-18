@@ -61,6 +61,22 @@ class ReviewStatuses {
   }
 }
 
+/// Canonical ingestion origins for a transaction.
+class TransactionSources {
+  static const String statement = 'statement';
+  static const String manual = 'manual';
+  static const String sms = 'sms';
+
+  static const Set<String> allowed = {statement, manual, sms};
+
+  static String normalizeOrFallback(String? rawSource) {
+    if (rawSource == null) return statement;
+    final cleaned = rawSource.trim().toLowerCase();
+    if (allowed.contains(cleaned)) return cleaned;
+    return statement;
+  }
+}
+
 class TransactionModel {
   final String id;
   final String? userId; // Scoped to Supabase Auth User ID
@@ -80,6 +96,7 @@ class TransactionModel {
       bankReference; // Bank-provided UTR/RRN/Cheque/Ref number when available
   final int? balance;
   final String? bankFormat;
+  final String source; // 'statement', 'manual', or 'sms'
   final String? notes;
   final String updatedAt; // ISO 8601 UTC timestamp for Last-Write-Wins
   final bool deleted; // Soft delete flag for sync propagation
@@ -103,11 +120,13 @@ class TransactionModel {
     this.bankReference,
     this.balance,
     this.bankFormat,
+    String source = TransactionSources.statement,
     this.notes,
     String? updatedAt,
     this.deleted = false,
     this.syncEnabled = true,
   })  : reviewStatus = ReviewStatuses.requireValid(reviewStatus),
+        source = TransactionSources.normalizeOrFallback(source),
         fingerprint = (fingerprint != null && fingerprint.isNotEmpty)
             ? fingerprint
             : hash,
@@ -144,6 +163,7 @@ class TransactionModel {
       'bank_reference': bankReference,
       'balance': balance,
       'bank_format': bankFormat,
+      'source': source,
       'notes': notes,
       'updated_at': updatedAt,
       'deleted': deleted ? 1 : 0,
@@ -169,6 +189,7 @@ class TransactionModel {
       'bank_reference': bankReference,
       'balance': balance,
       'bank_format': bankFormat,
+      'source': source,
       'notes': notes,
       'updated_at': updatedAt,
       'deleted': deleted,
@@ -204,6 +225,7 @@ class TransactionModel {
       bankReference: map['bank_reference'] as String?,
       balance: (map['balance'] as num?)?.toInt(),
       bankFormat: map['bank_format'] as String?,
+      source: TransactionSources.normalizeOrFallback(map['source'] as String?),
       notes: map['notes'] as String?,
       updatedAt: normalizedUpdated,
       deleted: map['deleted'] == 1 || map['deleted'] == true,
@@ -223,6 +245,7 @@ class TransactionModel {
     bool? deleted,
     bool? syncEnabled,
     String? notes,
+    String? source,
     String? bankReference,
     String? fingerprint,
   }) {
@@ -243,6 +266,7 @@ class TransactionModel {
       bankReference: bankReference ?? this.bankReference,
       balance: balance,
       bankFormat: bankFormat,
+      source: source ?? this.source,
       notes: notes ?? this.notes,
       updatedAt: updatedAt ?? DateTime.now().toUtc().toIso8601String(),
       deleted: deleted ?? this.deleted,

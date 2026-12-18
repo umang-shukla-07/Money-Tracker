@@ -9,6 +9,7 @@ build/
 # Android
 android/.gradle
 android/local.properties
+android/key.properties
 android/captures/
 android/gradleBuild/
 android/app/build/
@@ -24,6 +25,7 @@ android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
 
 # Local databases and backups
 ledgerlens.db*
+*.llbak
 .ui_repo
 
 # OS & Editor

@@ -1,9 +1,11 @@
 import 'package:flutter/foundation.dart';
 import '../models/transaction_model.dart';
+import '../services/backup_service.dart';
 import '../services/database_service.dart';
 import '../services/gemini_service.dart';
 import '../services/query_engine.dart';
 import '../services/security_service.dart';
+import '../services/sms_ingestion_service.dart';
 import '../services/statement_parser.dart';
 import '../services/sync_service.dart';
 
@@ -374,6 +376,92 @@ class FinanceProvider extends ChangeNotifier {
       syncNow();
     }
     return stats;
+  }
+
+  /// Adds a manual or cash entry (Quick-Add) scoped to the active profile/account.
+  Future<TransactionModel> addManualTransaction({
+    required int amountPaise,
+    required String direction,
+    required String merchant,
+    required String categoryName,
+    String? categoryId,
+    required String dateIso,
+    String? notes,
+  }) async {
+    final cleanMerchant = merchant.trim();
+    final rawDesc = notes != null && notes.trim().isNotEmpty
+        ? 'MANUAL: $cleanMerchant — ${notes.trim()}'
+        : 'MANUAL ENTRY: $cleanMerchant';
+
+    final fingerprint = DeduplicationService.generateFingerprint(
+      date: dateIso,
+      direction: direction,
+      amount: amountPaise,
+      cleanMerchantName: cleanMerchant,
+      rawDescription: '$rawDesc|${UuidGenerator.v4()}',
+    );
+
+    final txn = TransactionModel(
+      id: UuidGenerator.v4(),
+      userId: _currentUserId,
+      date: dateIso,
+      amount: amountPaise,
+      direction: direction,
+      rawDescription: rawDesc,
+      cleanMerchantName: cleanMerchant,
+      categoryId: categoryId,
+      categoryName: categoryName,
+      confidence: 1.0,
+      reviewStatus: ReviewStatuses.confirmed,
+      hash: fingerprint,
+      fingerprint: fingerprint,
+      bankFormat: 'MANUAL',
+      source: TransactionSources.manual,
+      notes: notes?.trim().isEmpty == true ? null : notes?.trim(),
+    );
+
+    await DatabaseService.instance.insertTransaction(
+      txn,
+      userId: _currentUserId,
+    );
+    await loadData();
+    if (isSignedIn) {
+      syncNow();
+    }
+    return txn;
+  }
+
+  /// Scans recent Android SMS inbox messages on-device for HDFC/SBI/ICICI/Axis alerts.
+  Future<SmsScanSummary> scanBankSms({int daysBack = 30}) async {
+    final summary = await SmsIngestionService.instance.scanAndImport(
+      userId: _currentUserId,
+      daysBack: daysBack,
+    );
+    if (summary.importedCount > 0) {
+      await loadData();
+      if (isSignedIn) {
+        syncNow();
+      }
+    }
+    return summary;
+  }
+
+  Future<void> exportEncryptedBackup(String passphrase) async {
+    await BackupService.instance.exportAndShareEncryptedBackup(
+      passphrase: passphrase,
+    );
+  }
+
+  Future<BackupRestoreResult> restoreEncryptedBackup({
+    required Uint8List encryptedBytes,
+    required String passphrase,
+  }) async {
+    final result = await BackupService.instance.restoreEncryptedBackupFromBytes(
+      encryptedBytes: encryptedBytes,
+      passphrase: passphrase,
+    );
+    await loadData();
+    return result;
   }
 
   /// Queries Gemini AI when API key is set; falls back to local QueryEngine if no key or offline

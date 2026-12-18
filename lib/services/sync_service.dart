@@ -273,7 +273,14 @@ class SyncService {
         final validated = validateOutgoingPayloads(rawPayload);
         rejected = validated.rejectedCount;
         if (validated.valid.isNotEmpty) {
-          await _transport.upsertTransactions(validated.valid);
+          const int batchSize = 200;
+          for (int i = 0; i < validated.valid.length; i += batchSize) {
+            final end = (i + batchSize < validated.valid.length)
+                ? i + batchSize
+                : validated.valid.length;
+            await _transport
+                .upsertTransactions(validated.valid.sublist(i, end));
+          }
           pushed = validated.valid.length;
         }
       }

@@ -71,14 +71,20 @@ class DashboardScreen extends StatelessWidget {
             decoration: BoxDecoration(
               color: AppTheme.surfaceSubtle,
               borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: AppTheme.primaryDark),
+              border: Border.all(
+                  color: finance.isSignedIn
+                      ? AppTheme.primaryDark
+                      : AppTheme.border),
             ),
-            child: const Text(
-              'HDFC ••4821',
+            child: Text(
+              finance.isSignedIn
+                  ? (finance.currentUserEmail?.split('@').first ?? 'Cloud Sync')
+                  : 'Local Profile',
               style: TextStyle(
                 fontSize: 11,
                 fontFamily: 'monospace',
-                color: AppTheme.primary,
+                color:
+                    finance.isSignedIn ? AppTheme.primary : AppTheme.textMuted,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -103,7 +109,7 @@ class DashboardScreen extends StatelessWidget {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         const Text(
-                          'TOTAL NET FLOW (OCT)',
+                          'TOTAL NET FLOW',
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
