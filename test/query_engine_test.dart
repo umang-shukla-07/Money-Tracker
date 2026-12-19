@@ -57,8 +57,21 @@ void main() {
       ),
     ];
 
-    test('Answers salary queries accurately', () {
-      final res = QueryEngine.executeQuery('Did I receive salary?', sampleTxns);
+    test('Answers salary queries accurately and excludes refunds', () {
+      final withRefund = [
+        ...sampleTxns,
+        TransactionModel(
+          id: '6',
+          date: '2024-10-10',
+          amount: 350000,
+          direction: 'credit',
+          rawDescription: 'NEFT-CR-AXIS000123-AMIT SHARMA-REFUND',
+          cleanMerchantName: 'Amit Sharma Refund',
+          categoryName: 'Salary & Income',
+          hash: 'h6',
+        ),
+      ];
+      final res = QueryEngine.executeQuery('Did I receive salary?', withRefund);
       expect(res.answer, contains('Google India Pvt Ltd'));
       expect(res.answer, contains('₹2,15,000.00'));
       expect(res.totalAmount, equals(215000.0));

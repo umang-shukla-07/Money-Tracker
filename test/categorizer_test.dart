@@ -87,5 +87,22 @@ void main() {
       expect(res.confidence, lessThan(0.50));
       expect(res.reviewStatus, equals('needs_review'));
     });
+
+    test('Short keywords use word boundaries (Vi does not match Ravi/Movie)',
+        () {
+      final viTelecom = CategorizerService.categorize(
+        cleanMerchant: 'Vi Postpaid',
+        rawDescription: 'UPI/123456/VI POSTPAID',
+        direction: 'debit',
+      );
+      expect(viTelecom.categoryName, equals('Bills & Utilities'));
+
+      final ravi = CategorizerService.categorize(
+        cleanMerchant: 'Ravi Kumar',
+        rawDescription: 'UPI/123456/RAVI KUMAR',
+        direction: 'debit',
+      );
+      expect(ravi.categoryName, isNot(equals('Bills & Utilities')));
+    });
   });
 }

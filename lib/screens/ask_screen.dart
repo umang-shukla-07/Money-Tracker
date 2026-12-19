@@ -20,48 +20,78 @@ class _ChatMessage {
 
 class _AskScreenState extends State<AskScreen> {
   final TextEditingController _controller = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+  bool _isAsking = false;
 
   @override
   void dispose() {
     _controller.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
   final List<_ChatMessage> _messages = [
     _ChatMessage(
-      text: 'How much did I spend on dining and coffee this month?',
-      isUser: true,
-      time: DateTime.now().subtract(const Duration(minutes: 5)),
-    ),
-    _ChatMessage(
       text:
-          'You spent ₹1,062.50 across 2 dining transactions in October:\n• Swiggy: ₹642.50 (Oct 03)\n• Starbucks Bangalore: ₹420.00 (Oct 04)',
+          'Ask me anything about your stored transactions — e.g. salary credits, dining spend, SIP investments, utility bills, UPI transfers, or net savings.',
       isUser: false,
-      time: DateTime.now().subtract(const Duration(minutes: 5)),
+      time: DateTime.now(),
     ),
   ];
 
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          _scrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
   Future<void> _sendMessage([String? textToSend]) async {
+    if (_isAsking) return;
     final text = textToSend ?? _controller.text.trim();
     if (text.isEmpty) return;
 
     setState(() {
+      _isAsking = true;
       _messages
           .add(_ChatMessage(text: text, isUser: true, time: DateTime.now()));
       _controller.clear();
     });
+    _scrollToBottom();
 
-    final finance = context.read<FinanceProvider>();
-    final answer = await finance.askQuery(text);
-
-    if (mounted) {
-      setState(() {
-        _messages.add(_ChatMessage(
-          text: answer,
-          isUser: false,
-          time: DateTime.now(),
-        ));
-      });
+    try {
+      final finance = context.read<FinanceProvider>();
+      final answer = await finance.askQuery(text);
+      if (mounted) {
+        setState(() {
+          _messages.add(_ChatMessage(
+            text: answer,
+            isUser: false,
+            time: DateTime.now(),
+          ));
+        });
+        _scrollToBottom();
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _messages.add(_ChatMessage(
+            text: 'Could not process query: $e',
+            isUser: false,
+            time: DateTime.now(),
+          ));
+        });
+        _scrollToBottom();
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isAsking = false);
+      }
     }
   }
 
@@ -139,9 +169,41 @@ class _AskScreenState extends State<AskScreen> {
           // Chat messages list
           Expanded(
             child: ListView.builder(
+              controller: _scrollController,
               padding: const EdgeInsets.all(16),
-              itemCount: _messages.length,
+              itemCount: _messages.length + (_isAsking ? 1 : 0),
               itemBuilder: (context, index) {
+                if (_isAsking && index == _messages.length) {
+                  return Align(
+                    alignment: Alignment.centerLeft,
+                    child: Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: AppTheme.surface,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: AppTheme.border),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: AppTheme.primary),
+                          ),
+                          SizedBox(width: 8),
+                          Text('Analyzing transactions...',
+                              style: TextStyle(
+                                  fontSize: 12, color: AppTheme.textMuted)),
+                        ],
+                      ),
+                    ),
+                  );
+                }
+
                 final msg = _messages[index];
                 return Align(
                   alignment:
@@ -230,7 +292,7 @@ class _AskScreenState extends State<AskScreen> {
                           borderRadius: BorderRadius.circular(12)),
                     ),
                     icon: const Icon(Icons.arrow_upward, size: 20),
-                    onPressed: () => _sendMessage(),
+                    onPressed: _isAsking ? null : () => _sendMessage(),
                   ),
                 ],
               ),

@@ -18,7 +18,7 @@ class GeminiService {
 
     try {
       final model = GenerativeModel(
-        model: 'gemini-1.5-flash',
+        model: 'gemini-2.5-flash',
         apiKey: apiKey,
         systemInstruction: Content.system(
           'You are LedgerLens AI, an expert private Indian personal finance assistant. '
@@ -56,7 +56,7 @@ $question
 
     try {
       final model = GenerativeModel(
-        model: 'gemini-1.5-flash',
+        model: 'gemini-2.5-flash',
         apiKey: apiKey,
       );
 

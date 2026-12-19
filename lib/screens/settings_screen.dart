@@ -248,7 +248,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             if (_hasSupabaseConfig)
               TextButton(
                 onPressed: () async {
-                  await SecurityService.instance.clearSupabaseCredentials();
+                  final finance = context.read<FinanceProvider>();
+                  await finance.resetSupabaseConfiguration();
                   _supabaseUrlController.clear();
                   _supabaseAnonKeyController.clear();
                   if (ctx.mounted) Navigator.pop(ctx);

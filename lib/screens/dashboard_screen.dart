@@ -127,11 +127,13 @@ class DashboardScreen extends StatelessWidget {
                                 color: AppTheme.primary.withOpacity(0.3)),
                           ),
                           child: Text(
-                            '+${finance.savingsRate.toStringAsFixed(1)}% Saved',
-                            style: const TextStyle(
+                            '${finance.savingsRate >= 0 ? '+' : ''}${finance.savingsRate.toStringAsFixed(1)}% Saved',
+                            style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.bold,
-                              color: AppTheme.primary,
+                              color: finance.savingsRate >= 0
+                                  ? AppTheme.primary
+                                  : AppTheme.expense,
                             ),
                           ),
                         ),
@@ -347,47 +349,57 @@ class DashboardScreen extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 8),
-                    ...finance.transactions.take(4).map((t) => ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: CircleAvatar(
-                            radius: 16,
-                            backgroundColor: t.isCredit
-                                ? AppTheme.income.withOpacity(0.12)
-                                : AppTheme.expense.withOpacity(0.12),
-                            child: Icon(
-                              t.isCredit
-                                  ? Icons.arrow_downward
-                                  : Icons.arrow_upward,
-                              size: 14,
-                              color: t.isCredit
-                                  ? AppTheme.income
-                                  : AppTheme.expense,
+                    if (finance.allTransactions.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                        child: Text(
+                          'No transactions yet. Tap + or Upload to add entries.',
+                          style: TextStyle(
+                              fontSize: 12, color: AppTheme.textFaint),
+                        ),
+                      )
+                    else
+                      ...finance.allTransactions.take(4).map((t) => ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: CircleAvatar(
+                              radius: 16,
+                              backgroundColor: t.isCredit
+                                  ? AppTheme.income.withOpacity(0.12)
+                                  : AppTheme.expense.withOpacity(0.12),
+                              child: Icon(
+                                t.isCredit
+                                    ? Icons.arrow_downward
+                                    : Icons.arrow_upward,
+                                size: 14,
+                                color: t.isCredit
+                                    ? AppTheme.income
+                                    : AppTheme.expense,
+                              ),
                             ),
-                          ),
-                          title: Text(
-                            t.cleanMerchantName,
-                            style: const TextStyle(
-                                fontSize: 12, fontWeight: FontWeight.w600),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          subtitle: Text(
-                            '${t.date} • ${t.categoryName}',
-                            style: const TextStyle(
-                                fontSize: 10, color: AppTheme.textFaint),
-                          ),
-                          trailing: Text(
-                            t.formattedAmount,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontFamily: 'monospace',
-                              fontWeight: FontWeight.bold,
-                              color: t.isCredit
-                                  ? AppTheme.income
-                                  : AppTheme.expense,
+                            title: Text(
+                              t.cleanMerchantName,
+                              style: const TextStyle(
+                                  fontSize: 12, fontWeight: FontWeight.w600),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                          ),
-                        )),
+                            subtitle: Text(
+                              '${t.date} • ${t.categoryName}',
+                              style: const TextStyle(
+                                  fontSize: 10, color: AppTheme.textFaint),
+                            ),
+                            trailing: Text(
+                              t.formattedAmount,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontFamily: 'monospace',
+                                fontWeight: FontWeight.bold,
+                                color: t.isCredit
+                                    ? AppTheme.income
+                                    : AppTheme.expense,
+                              ),
+                            ),
+                          )),
                   ],
                 ),
               ),

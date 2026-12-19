@@ -35,9 +35,12 @@ class QueryEngine {
       final salaryTxns = transactions
           .where((t) =>
               t.isCredit &&
+              !t.cleanMerchantName.toLowerCase().contains('refund') &&
+              !t.rawDescription.toLowerCase().contains('refund') &&
               (t.categoryName.toLowerCase().contains('salary') ||
                   t.cleanMerchantName.toLowerCase().contains('salary') ||
-                  t.rawDescription.toLowerCase().contains('salary')))
+                  t.rawDescription.toLowerCase().contains('salary') ||
+                  t.rawDescription.toLowerCase().contains('payroll')))
           .toList();
 
       if (salaryTxns.isEmpty) {

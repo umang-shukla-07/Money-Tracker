@@ -104,6 +104,8 @@ class _SupabaseCloudTransport implements CloudSyncTransport {
 class SyncService {
   static final SyncService instance = SyncService._init();
   bool _isInitialized = false;
+  String? _activeUrl;
+  String? _activeAnonKey;
   final DatabaseService _dbService;
   late final CloudSyncTransport _transport;
 
@@ -141,27 +143,50 @@ class SyncService {
       return false;
     }
 
+    final trimmedUrl = url.trim();
+    final trimmedKey = anonKey.trim();
+
     try {
       if (Supabase.instance.isInitialized) {
-        _isInitialized = true;
-        return true;
+        if (_activeUrl == trimmedUrl && _activeAnonKey == trimmedKey) {
+          _isInitialized = true;
+          return true;
+        }
+        await Supabase.instance.dispose();
       }
 
       // ignore: deprecated_member_use
       await Supabase.initialize(
-        url: url.trim(),
+        url: trimmedUrl,
         // ignore: deprecated_member_use
-        anonKey: anonKey.trim(),
+        anonKey: trimmedKey,
         authOptions: const FlutterAuthClientOptions(
           authFlowType: AuthFlowType.pkce,
         ),
       );
+      _activeUrl = trimmedUrl;
+      _activeAnonKey = trimmedKey;
       _isInitialized = true;
       return true;
     } catch (e) {
+      _activeUrl = null;
+      _activeAnonKey = null;
       _isInitialized = false;
       return false;
     }
+  }
+
+  /// Disposes the active Supabase instance and resets configuration flags.
+  Future<void> resetConfiguration() async {
+    await signOut();
+    try {
+      if (Supabase.instance.isInitialized) {
+        await Supabase.instance.dispose();
+      }
+    } catch (_) {}
+    _activeUrl = null;
+    _activeAnonKey = null;
+    _isInitialized = false;
   }
 
   /// Sign in with Email and Password

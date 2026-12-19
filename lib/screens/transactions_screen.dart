@@ -96,6 +96,50 @@ class TransactionsScreen extends StatelessWidget {
                   isSelected: finance.selectedAmountRange == 'income',
                   onTap: () => finance.setAmountRange('income'),
                 ),
+                const SizedBox(width: 8),
+                PopupMenuButton<String>(
+                  color: AppTheme.surface,
+                  onSelected: finance.setCategoryFilter,
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(
+                        value: 'all', child: Text('All Categories')),
+                    ...CategoryModel.defaultCategories.map(
+                      (c) => PopupMenuItem(value: c.name, child: Text(c.name)),
+                    ),
+                  ],
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: finance.selectedCategory != 'all'
+                          ? AppTheme.primary
+                          : AppTheme.surface,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: finance.selectedCategory != 'all'
+                            ? AppTheme.primary
+                            : AppTheme.border,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          finance.selectedCategory == 'all'
+                              ? 'Category ▾'
+                              : '${finance.selectedCategory} ▾',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: finance.selectedCategory != 'all'
+                                ? Colors.black
+                                : AppTheme.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ],
             ),
           ),

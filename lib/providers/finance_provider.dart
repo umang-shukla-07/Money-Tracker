@@ -34,6 +34,7 @@ class FinanceProvider extends ChangeNotifier {
   List<TransactionModel> get allTransactions => _allTransactions;
   bool get hasGeminiApiKey => _hasGeminiApiKey;
   String get selectedAmountRange => _selectedAmountRange;
+  String get selectedCategory => _selectedCategory;
 
   // Sync getters
   String? get currentUserId => _currentUserId;
@@ -174,6 +175,20 @@ class FinanceProvider extends ChangeNotifier {
     await _refreshSyncMeta();
     notifyListeners();
     return ok;
+  }
+
+  Future<void> resetSupabaseConfiguration() async {
+    _authEpoch++;
+    await SyncService.instance.resetConfiguration();
+    await SecurityService.instance.clearSupabaseCredentials();
+    _currentUserId = null;
+    _currentUserEmail = null;
+    _isSyncing = false;
+    _lastSyncedAt = 'Never';
+    _pendingSyncCount = 0;
+    _localOnlyCount = 0;
+    _pendingCloudWipeMode = null;
+    await loadData();
   }
 
   Future<bool> signInWithSupabase(String email, String password) async {

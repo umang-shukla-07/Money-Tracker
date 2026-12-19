@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import '../models/transaction_model.dart';
+import 'categorizer.dart';
 
 class DatabaseService {
   static const String localProfileId = 'local_profile';
@@ -500,6 +501,10 @@ class DatabaseService {
     };
     if (categoryName != null) {
       values['category_name'] = categoryName;
+      values['category_id'] =
+          CategorizerService.categoryIdForName(categoryName);
+      values['category_id'] =
+          CategorizerService.categoryIdForName(categoryName);
     }
     await db.update(
       'transactions',

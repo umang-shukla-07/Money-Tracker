@@ -179,18 +179,19 @@ class CategorizerService {
       final keywords = entry.value;
 
       for (final kw in keywords) {
-        if (lowerClean.contains(kw)) {
+        final matchedClean = _matchesKeyword(lowerClean, kw);
+        if (matchedClean) {
           return CategorizationResult(
             categoryName: category,
-            categoryId: _getCategoryId(category),
+            categoryId: categoryIdForName(category),
             confidence: 0.95,
             reviewStatus: 'auto',
           );
         }
-        if (lowerRaw.contains(kw)) {
+        if (_matchesKeyword(lowerRaw, kw)) {
           return CategorizationResult(
             categoryName: category,
-            categoryId: _getCategoryId(category),
+            categoryId: categoryIdForName(category),
             confidence: 0.88,
             reviewStatus: 'auto',
           );
@@ -217,7 +218,14 @@ class CategorizerService {
     );
   }
 
-  static String _getCategoryId(String name) {
+  static bool _matchesKeyword(String text, String kw) {
+    if (kw.length <= 4 && RegExp(r'^[a-z0-9]+$').hasMatch(kw)) {
+      return RegExp('\\b${RegExp.escape(kw)}\\b').hasMatch(text);
+    }
+    return text.contains(kw);
+  }
+
+  static String categoryIdForName(String name) {
     switch (name) {
       case 'Food & Dining':
         return 'cat_food';
