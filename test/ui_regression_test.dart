@@ -5,6 +5,7 @@ import 'package:ledgerlens/providers/finance_provider.dart';
 import 'package:ledgerlens/screens/ask_screen.dart';
 import 'package:ledgerlens/screens/dashboard_screen.dart';
 import 'package:ledgerlens/screens/insights_screen.dart';
+import 'package:ledgerlens/screens/main_shell.dart';
 import 'package:provider/provider.dart';
 
 class _FakeUiFinanceProvider extends FinanceProvider {
@@ -122,5 +123,94 @@ void main() {
     expect(find.text('Swiggy Real Order'), findsOneWidget);
     expect(find.textContaining('+-'), findsNothing);
     expect(find.text('-100.0% Saved'), findsOneWidget);
+  });
+
+  testWidgets(
+      'MainShell has 5 bottom nav tabs without Upload/People/Review and Dash opens all actions repeatedly',
+      (tester) async {
+    final provider = _FakeUiFinanceProvider(txns: [
+      TransactionModel(
+        id: 'tx-real-2',
+        date: '2026-12-19',
+        amount: 25000,
+        direction: 'debit',
+        rawDescription: 'UPI/Zomato',
+        cleanMerchantName: 'Zomato Order',
+        categoryName: 'Food & Dining',
+        hash: 'h-real-2',
+      ),
+    ]);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<FinanceProvider>.value(
+        value: provider,
+        child: const MaterialApp(home: MainShell()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final navBar =
+        tester.widget<BottomNavigationBar>(find.byType(BottomNavigationBar));
+    expect(navBar.items.length, 5);
+    expect(
+      navBar.items.map((e) => e.label).toList(),
+      ['Dash', 'Txns', 'Insights', 'Ask', 'Settings'],
+    );
+
+    // Quick Action buttons ARE present in Dash
+    expect(find.text('Upload'), findsOneWidget);
+    expect(find.text('People'), findsOneWidget);
+    expect(find.text('Review'), findsOneWidget);
+    expect(find.text('Ask AI'), findsOneWidget);
+
+    // Open Upload, People, Review 3 times each via Dash quick actions and return
+    for (var round = 0; round < 3; round++) {
+      await tester.tap(find.text('Upload'));
+      await tester.pumpAndSettle();
+      expect(find.text('Import Bank Statement'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('People'));
+      await tester.pumpAndSettle();
+      expect(find.text('People & Shared'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Review'));
+      await tester.pumpAndSettle();
+      expect(find.text('Review Queue'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      // Test Ask AI quick action -> Ask tab (index 3)
+      await tester.tap(find.text('Ask AI'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<BottomNavigationBar>(find.byType(BottomNavigationBar))
+            .currentIndex,
+        3,
+      );
+
+      // Switch through all 5 bottom tabs
+      for (final label in ['Txns', 'Insights', 'Ask', 'Settings', 'Dash']) {
+        await tester.tap(
+          find.descendant(
+            of: find.byType(BottomNavigationBar),
+            matching: find.text(label),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+      expect(
+        tester
+            .widget<BottomNavigationBar>(find.byType(BottomNavigationBar))
+            .currentIndex,
+        0,
+      );
+    }
+
+    expect(tester.takeException(), isNull);
   });
 }

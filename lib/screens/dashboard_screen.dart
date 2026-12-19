@@ -3,6 +3,9 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../providers/finance_provider.dart';
 import '../theme/app_theme.dart';
+import 'people_screen.dart';
+import 'review_screen.dart';
+import 'upload_screen.dart';
 
 class DashboardScreen extends StatelessWidget {
   final Function(int) onNavigate;
@@ -203,6 +206,52 @@ class DashboardScreen extends StatelessWidget {
 
             const SizedBox(height: 16),
 
+            // 2. Quick Action Buttons
+            Row(
+              children: [
+                Expanded(
+                  child: _QuickActionButton(
+                    icon: Icons.upload_file,
+                    label: 'Upload',
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const UploadScreen()),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _QuickActionButton(
+                    icon: Icons.people_outline,
+                    label: 'People',
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const PeopleScreen()),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _QuickActionButton(
+                    icon: Icons.inbox,
+                    label: 'Review',
+                    badgeCount: finance.pendingReviewCount,
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const ReviewScreen()),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _QuickActionButton(
+                    icon: Icons.auto_awesome,
+                    label: 'Ask AI',
+                    onTap: () => onNavigate(3), // Ask Tab
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 16),
+
             // 3. Spending by Category
             Card(
               child: Padding(
@@ -223,11 +272,16 @@ class DashboardScreen extends StatelessWidget {
                           ),
                         ),
                         InkWell(
-                          onTap: () => onNavigate(4), // Insights Tab
-                          child: const Text(
-                            'Details →',
-                            style: TextStyle(
-                                fontSize: 11, color: AppTheme.primary),
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () => onNavigate(2), // Insights Tab
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 6),
+                            child: Text(
+                              'Details →',
+                              style: TextStyle(
+                                  fontSize: 11, color: AppTheme.primary),
+                            ),
                           ),
                         ),
                       ],
@@ -307,11 +361,16 @@ class DashboardScreen extends StatelessWidget {
                           ),
                         ),
                         InkWell(
+                          borderRadius: BorderRadius.circular(8),
                           onTap: () => onNavigate(1), // Txns Tab
-                          child: const Text(
-                            'All →',
-                            style: TextStyle(
-                                fontSize: 11, color: AppTheme.primary),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 6),
+                            child: Text(
+                              'All →',
+                              style: TextStyle(
+                                  fontSize: 11, color: AppTheme.primary),
+                            ),
                           ),
                         ),
                       ],
@@ -373,6 +432,77 @@ class DashboardScreen extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _QuickActionButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final int badgeCount;
+  final VoidCallback onTap;
+
+  const _QuickActionButton({
+    required this.icon,
+    required this.label,
+    this.badgeCount = 0,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppTheme.surface,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppTheme.border),
+          ),
+          child: Stack(
+            alignment: Alignment.center,
+            clipBehavior: Clip.none,
+            children: [
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 20, color: AppTheme.primary),
+                  const SizedBox(height: 4),
+                  Text(
+                    label,
+                    style: const TextStyle(
+                        fontSize: 11, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+              if (badgeCount > 0)
+                Positioned(
+                  top: -6,
+                  right: 12,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: AppTheme.warning,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      '$badgeCount',
+                      style: const TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.black),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

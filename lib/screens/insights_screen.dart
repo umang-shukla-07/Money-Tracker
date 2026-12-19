@@ -337,32 +337,46 @@ class _WeekBar extends StatelessWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.end,
         children: [
-          Text(amount,
-              style: const TextStyle(
-                  fontSize: 10,
-                  fontFamily: 'monospace',
-                  color: AppTheme.textMuted)),
-          const SizedBox(height: 4),
-          if (heightRatio > 0)
-            FractionallySizedBox(
-              heightFactor: heightRatio,
-              child: Container(
-                margin: const EdgeInsets.symmetric(horizontal: 10),
-                decoration: const BoxDecoration(
-                  color: AppTheme.primary,
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(6)),
-                ),
-              ),
-            )
-          else
-            Container(
-              height: 4,
-              margin: const EdgeInsets.symmetric(horizontal: 10),
-              decoration: BoxDecoration(
-                color: AppTheme.border,
-                borderRadius: BorderRadius.circular(2),
-              ),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final availableBarHeight = (constraints.maxHeight - 20)
+                    .clamp(12.0, constraints.maxHeight);
+                final barHeight = heightRatio > 0
+                    ? (availableBarHeight * heightRatio.clamp(0.06, 1.0))
+                        .clamp(4.0, availableBarHeight)
+                    : 4.0;
+                return Column(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    Text(
+                      amount,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 10,
+                          fontFamily: 'monospace',
+                          color: AppTheme.textMuted),
+                    ),
+                    const SizedBox(height: 4),
+                    Container(
+                      height: barHeight,
+                      margin: const EdgeInsets.symmetric(horizontal: 10),
+                      decoration: BoxDecoration(
+                        color: heightRatio > 0
+                            ? AppTheme.primary
+                            : AppTheme.border,
+                        borderRadius: heightRatio > 0
+                            ? const BorderRadius.vertical(
+                                top: Radius.circular(6))
+                            : BorderRadius.circular(2),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
+          ),
           const SizedBox(height: 6),
           Text(week,
               style: const TextStyle(fontSize: 10, color: AppTheme.textFaint)),

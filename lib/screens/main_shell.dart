@@ -1,16 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
-import '../providers/finance_provider.dart';
 import '../services/security_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/quick_add_sheet.dart';
 import 'dashboard_screen.dart';
 import 'transactions_screen.dart';
-import 'people_screen.dart';
-import 'review_screen.dart';
 import 'insights_screen.dart';
 import 'ask_screen.dart';
-import 'upload_screen.dart';
 import 'settings_screen.dart';
 
 class MainShell extends StatefulWidget {
@@ -163,22 +158,15 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
       );
     }
 
-    final finance = context.watch<FinanceProvider>();
-    final pendingReview = finance.pendingReviewCount;
-
     final pages = [
       DashboardScreen(onNavigate: _onTabSelected),
       const TransactionsScreen(),
-      const PeopleScreen(),
-      const ReviewScreen(),
       const InsightsScreen(),
       const AskScreen(),
-      const UploadScreen(),
       const SettingsScreen(),
     ];
 
-    final showQuickAdd =
-        _currentIndex == 0 || _currentIndex == 1 || _currentIndex == 3;
+    final showQuickAdd = _currentIndex == 0 || _currentIndex == 1;
 
     return Scaffold(
       body: IndexedStack(
@@ -200,7 +188,10 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                 );
                 if (saved == true && context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Manual transaction saved.')),
+                    const SnackBar(
+                      behavior: SnackBarBehavior.floating,
+                      content: Text('Manual transaction saved.'),
+                    ),
                   );
                 }
               },
@@ -219,67 +210,28 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
           child: BottomNavigationBar(
             currentIndex: _currentIndex,
             onTap: _onTabSelected,
-            items: [
-              const BottomNavigationBarItem(
+            items: const [
+              BottomNavigationBarItem(
                 icon: Icon(Icons.dashboard_outlined),
                 activeIcon: Icon(Icons.dashboard),
                 label: 'Dash',
               ),
-              const BottomNavigationBarItem(
+              BottomNavigationBarItem(
                 icon: Icon(Icons.receipt_long_outlined),
                 activeIcon: Icon(Icons.receipt_long),
                 label: 'Txns',
               ),
-              const BottomNavigationBarItem(
-                icon: Icon(Icons.people_outline),
-                activeIcon: Icon(Icons.people),
-                label: 'People',
-              ),
               BottomNavigationBarItem(
-                icon: Badge(
-                  isLabelVisible: pendingReview > 0,
-                  backgroundColor: AppTheme.warning,
-                  label: Text(
-                    '$pendingReview',
-                    style: const TextStyle(
-                      color: Colors.black,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 9,
-                    ),
-                  ),
-                  child: const Icon(Icons.inbox_outlined),
-                ),
-                activeIcon: Badge(
-                  isLabelVisible: pendingReview > 0,
-                  backgroundColor: AppTheme.warning,
-                  label: Text(
-                    '$pendingReview',
-                    style: const TextStyle(
-                      color: Colors.black,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 9,
-                    ),
-                  ),
-                  child: const Icon(Icons.inbox),
-                ),
-                label: 'Review',
-              ),
-              const BottomNavigationBarItem(
                 icon: Icon(Icons.insights_outlined),
                 activeIcon: Icon(Icons.insights),
                 label: 'Insights',
               ),
-              const BottomNavigationBarItem(
+              BottomNavigationBarItem(
                 icon: Icon(Icons.auto_awesome_outlined),
                 activeIcon: Icon(Icons.auto_awesome),
                 label: 'Ask',
               ),
-              const BottomNavigationBarItem(
-                icon: Icon(Icons.upload_file_outlined),
-                activeIcon: Icon(Icons.upload_file),
-                label: 'Upload',
-              ),
-              const BottomNavigationBarItem(
+              BottomNavigationBarItem(
                 icon: Icon(Icons.settings_outlined),
                 activeIcon: Icon(Icons.settings),
                 label: 'Settings',

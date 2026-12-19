@@ -4,19 +4,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:ledgerlens/models/transaction_model.dart';
 import 'package:ledgerlens/providers/finance_provider.dart';
-import 'package:ledgerlens/screens/dashboard_screen.dart';
-import 'package:ledgerlens/screens/people_screen.dart';
-import 'package:ledgerlens/screens/review_screen.dart';
-import 'package:ledgerlens/screens/settings_screen.dart';
-import 'package:ledgerlens/screens/transactions_screen.dart';
-import 'package:ledgerlens/screens/upload_screen.dart';
+import 'package:ledgerlens/screens/main_shell.dart';
 import 'package:ledgerlens/services/backup_service.dart';
 import 'package:ledgerlens/services/database_service.dart';
 import 'package:ledgerlens/services/sms_ingestion_service.dart';
 import 'package:ledgerlens/services/sms_parser.dart';
 import 'package:ledgerlens/services/statement_parser.dart';
 import 'package:ledgerlens/theme/app_theme.dart';
-import 'package:ledgerlens/widgets/quick_add_sheet.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
@@ -180,7 +174,7 @@ void main() {
     });
 
     testWidgets(
-        'UI smoke test renders key screens and Quick-Add sheet on device',
+        'UI stress test: exercises MainShell 5-tab nav, Dash actions, Quick-Add, Upload, People, Review, Txns, Insights, Ask & Settings 3x on device',
         (tester) async {
       final provider = FinanceProvider(autoInit: false);
 
@@ -189,59 +183,131 @@ void main() {
           value: provider,
           child: MaterialApp(
             theme: AppTheme.darkTheme,
-            home: Builder(
-              builder: (context) => Scaffold(
-                body: DashboardScreen(onNavigate: (_) {}),
-                floatingActionButton: FloatingActionButton(
-                  onPressed: () {
-                    showModalBottomSheet(
-                      context: context,
-                      isScrollControlled: true,
-                      builder: (_) => const QuickAddSheet(),
-                    );
-                  },
-                  child: const Icon(Icons.add),
-                ),
-              ),
-            ),
+            home: const MainShell(),
           ),
         ),
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('LedgerLens'), findsOneWidget);
-      expect(find.text('TOTAL NET FLOW'), findsOneWidget);
+      // Verify bottom navigation has exactly 5 clean tabs (no Upload, People, Review)
+      final nav =
+          tester.widget<BottomNavigationBar>(find.byType(BottomNavigationBar));
+      expect(nav.items.length, 5);
+      expect(
+        nav.items.map((e) => e.label).toList(),
+        ['Dash', 'Txns', 'Insights', 'Ask', 'Settings'],
+      );
 
-      // Tap Quick-Add FAB and verify sheet fields render
-      await tester.tap(find.byIcon(Icons.add));
-      await tester.pumpAndSettle();
-      expect(find.text('Quick-Add Entry'), findsOneWidget);
-      expect(find.text('Save Transaction'), findsOneWidget);
+      // Exercise every screen and interactive option 3 full rounds on hardware
+      for (var round = 0; round < 3; round++) {
+        // 1. Dash Quick Actions -> Upload (test bank chips), People (segments), Review, Ask AI
+        await tester.tap(find.text('Upload'));
+        await tester.pumpAndSettle();
+        expect(find.text('Import Bank Statement'), findsOneWidget);
+        for (final bank in [
+          'SBI',
+          'ICICI',
+          'Axis',
+          'Kotak',
+          'Generic',
+          'HDFC'
+        ]) {
+          await tester.tap(find.text(bank));
+          await tester.pump();
+        }
+        await tester.pageBack();
+        await tester.pumpAndSettle();
 
-      // Dismiss bottom sheet cleanly
-      Navigator.of(tester.element(find.text('Quick-Add Entry'))).pop();
-      await tester.pumpAndSettle();
+        await tester.tap(find.text('People'));
+        await tester.pumpAndSettle();
+        expect(find.text('People & Shared'), findsOneWidget);
+        await tester.tap(find.textContaining('Groups'));
+        await tester.pump();
+        await tester.tap(find.text('History').last);
+        await tester.pump();
+        await tester.tap(find.textContaining('People ('));
+        await tester.pump();
+        await tester.pageBack();
+        await tester.pumpAndSettle();
 
-      // Render Transactions, People, Review, Upload, and Settings screens cleanly
-      for (final screen in const [
-        TransactionsScreen(),
-        PeopleScreen(),
-        ReviewScreen(),
-        UploadScreen(),
-        SettingsScreen(),
-      ]) {
-        await tester.pumpWidget(
-          ChangeNotifierProvider<FinanceProvider>.value(
-            value: provider,
-            child: MaterialApp(
-              theme: AppTheme.darkTheme,
-              home: screen,
-            ),
+        await tester.tap(find.text('Review'));
+        await tester.pumpAndSettle();
+        expect(find.text('Review Queue'), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Ask AI'));
+        await tester.pumpAndSettle();
+        expect(find.text('Ask Your Money'), findsOneWidget);
+
+        // 2. Tap Ask prompt chips
+        await tester.tap(find.text('Did I receive salary?').first);
+        await tester.pumpAndSettle();
+
+        // 3. Return to Dash via bottom nav and test Details -> & All -> links
+        await tester.tap(
+          find.descendant(
+            of: find.byType(BottomNavigationBar),
+            matching: find.text('Dash'),
           ),
         );
-        await tester.pump(const Duration(milliseconds: 300));
-        expect(tester.takeException(), isNull);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Details →'));
+        await tester.pumpAndSettle();
+        expect(find.text('Spending Insights'), findsOneWidget);
+
+        await tester.tap(
+          find.descendant(
+            of: find.byType(BottomNavigationBar),
+            matching: find.text('Dash'),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('All →'));
+        await tester.pumpAndSettle();
+        expect(find.text('Transactions'), findsOneWidget);
+
+        // 4. Exercise Txns filter chips
+        for (final chip in [
+          'Under ₹500',
+          '₹500–₹5k',
+          'Over ₹5k',
+          'Income Only',
+          'All',
+        ]) {
+          await tester.tap(find.text(chip));
+          await tester.pump();
+        }
+
+        // 5. Visit Settings tab
+        await tester.tap(
+          find.descendant(
+            of: find.byType(BottomNavigationBar),
+            matching: find.text('Settings'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('CLOUD SYNC (SUPABASE)'), findsOneWidget);
+
+        // 6. Back to Dash & test Quick-Add FAB open/dismiss
+        await tester.tap(
+          find.descendant(
+            of: find.byType(BottomNavigationBar),
+            matching: find.text('Dash'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byIcon(Icons.add));
+        await tester.pumpAndSettle();
+        expect(find.text('Quick-Add Entry'), findsOneWidget);
+        expect(find.text('Save Transaction'), findsOneWidget);
+        Navigator.of(tester.element(find.text('Quick-Add Entry'))).pop();
+        await tester.pumpAndSettle();
       }
+
+      expect(tester.takeException(), isNull);
     });
   });
 }
