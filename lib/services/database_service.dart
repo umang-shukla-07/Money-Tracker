@@ -130,13 +130,26 @@ class DatabaseService {
     await upgradeSchema(db, oldVersion, newVersion);
   }
 
+  static Future<Set<String>> _existingTransactionColumns(Database db) async {
+    final info = await db.rawQuery('PRAGMA table_info(transactions);');
+    return info.map((c) => c['name'] as String?).whereType<String>().toSet();
+  }
+
   static Future<void> upgradeSchema(
       Database db, int oldVersion, int newVersion) async {
     if (oldVersion < 2 && newVersion >= 2) {
-      await db.execute('ALTER TABLE transactions ADD COLUMN user_id TEXT;');
-      await db.execute('ALTER TABLE transactions ADD COLUMN updated_at TEXT;');
-      await db.execute(
-          'ALTER TABLE transactions ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;');
+      final cols = await _existingTransactionColumns(db);
+      if (!cols.contains('user_id')) {
+        await db.execute('ALTER TABLE transactions ADD COLUMN user_id TEXT;');
+      }
+      if (!cols.contains('updated_at')) {
+        await db
+            .execute('ALTER TABLE transactions ADD COLUMN updated_at TEXT;');
+      }
+      if (!cols.contains('deleted')) {
+        await db.execute(
+            'ALTER TABLE transactions ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;');
+      }
       await db.execute(
           "UPDATE transactions SET updated_at = date || 'T00:00:00.000Z', deleted = 0 WHERE updated_at IS NULL;");
 
@@ -148,8 +161,11 @@ class DatabaseService {
       ''');
     }
     if (oldVersion < 3 && newVersion >= 3) {
-      await db.execute(
-          'ALTER TABLE transactions ADD COLUMN sync_enabled INTEGER NOT NULL DEFAULT 1;');
+      final cols = await _existingTransactionColumns(db);
+      if (!cols.contains('sync_enabled')) {
+        await db.execute(
+            'ALTER TABLE transactions ADD COLUMN sync_enabled INTEGER NOT NULL DEFAULT 1;');
+      }
     }
     if (oldVersion < 4 && newVersion >= 4) {
       // Preserve 'auto' as its own state; normalize legacy aliases & unknown values to 'needs_review'

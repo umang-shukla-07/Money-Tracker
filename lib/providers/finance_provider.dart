@@ -106,6 +106,7 @@ class FinanceProvider extends ChangeNotifier {
   }
 
   FinanceProvider({bool autoInit = true}) {
+    _isLoading = autoInit;
     if (autoInit) {
       init();
     }
