@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../models/people_models.dart';
 import '../models/transaction_model.dart';
 import 'database_service.dart';
 import 'security_service.dart';
@@ -53,7 +54,20 @@ abstract class CloudSyncTransport {
   Future<void> deleteAllUserTransactions({required String userId});
 }
 
-class _SupabaseCloudTransport implements CloudSyncTransport {
+abstract class MultiTableCloudSyncTransport implements CloudSyncTransport {
+  Future<void> upsertTableRows(String table, List<Map<String, dynamic>> rows);
+  Future<List<Map<String, dynamic>>> fetchTableRowsUpdatedAfter({
+    required String table,
+    required String userId,
+    required String afterIso,
+  });
+  Future<void> deleteAllUserRowsFromTable({
+    required String table,
+    required String userId,
+  });
+}
+
+class _SupabaseCloudTransport implements MultiTableCloudSyncTransport {
   final SupabaseClient? Function() _clientGetter;
 
   _SupabaseCloudTransport(this._clientGetter);
@@ -69,23 +83,46 @@ class _SupabaseCloudTransport implements CloudSyncTransport {
   String? get currentUserEmail => _clientGetter()?.auth.currentUser?.email;
 
   @override
-  Future<void> upsertTransactions(List<Map<String, dynamic>> rows) async {
-    final supabase = _clientGetter();
-    if (supabase == null)
-      throw Exception('Supabase client is not initialized.');
-    await supabase.from('transactions').upsert(rows);
-  }
+  Future<void> upsertTransactions(List<Map<String, dynamic>> rows) =>
+      upsertTableRows('transactions', rows);
 
   @override
   Future<List<Map<String, dynamic>>> fetchTransactionsUpdatedAfter({
     required String userId,
     required String afterIso,
+  }) =>
+      fetchTableRowsUpdatedAfter(
+        table: 'transactions',
+        userId: userId,
+        afterIso: afterIso,
+      );
+
+  @override
+  Future<void> deleteAllUserTransactions({required String userId}) =>
+      deleteAllUserRowsFromTable(table: 'transactions', userId: userId);
+
+  @override
+  Future<void> upsertTableRows(
+      String table, List<Map<String, dynamic>> rows) async {
+    final supabase = _clientGetter();
+    if (supabase == null) {
+      throw Exception('Supabase client is not initialized.');
+    }
+    await supabase.from(table).upsert(rows);
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> fetchTableRowsUpdatedAfter({
+    required String table,
+    required String userId,
+    required String afterIso,
   }) async {
     final supabase = _clientGetter();
-    if (supabase == null)
+    if (supabase == null) {
       throw Exception('Supabase client is not initialized.');
+    }
     final remoteRows = await supabase
-        .from('transactions')
+        .from(table)
         .select()
         .eq('user_id', userId)
         .gt('updated_at', afterIso);
@@ -93,11 +130,15 @@ class _SupabaseCloudTransport implements CloudSyncTransport {
   }
 
   @override
-  Future<void> deleteAllUserTransactions({required String userId}) async {
+  Future<void> deleteAllUserRowsFromTable({
+    required String table,
+    required String userId,
+  }) async {
     final supabase = _clientGetter();
-    if (supabase == null)
+    if (supabase == null) {
       throw Exception('Supabase client is not initialized.');
-    await supabase.from('transactions').delete().eq('user_id', userId);
+    }
+    await supabase.from(table).delete().eq('user_id', userId);
   }
 }
 
@@ -269,7 +310,7 @@ class SyncService {
       final pendingWipe =
           await _dbService.getCloudWipeMode(userId: activeUserId);
       if (pendingWipe == 'purge_all') {
-        await _transport.deleteAllUserTransactions(userId: activeUserId);
+        await _deleteAllRemoteUserRecords(userId: activeUserId);
         await _dbService.deleteUserDataLocally(userId: activeUserId);
         await _dbService.clearSyncMeta(userId: activeUserId);
         return const SyncResult(
@@ -277,7 +318,7 @@ class SyncService {
           message: 'Completed pending local & cloud data deletion.',
         );
       } else if (pendingWipe == 'cloud_only') {
-        await _transport.deleteAllUserTransactions(userId: activeUserId);
+        await _deleteAllRemoteUserRecords(userId: activeUserId);
         await _dbService.setCloudWipeMode(userId: activeUserId, mode: null);
       }
 
@@ -351,6 +392,21 @@ class SyncService {
         return SyncResult.offline('Sync aborted: account session changed.');
       }
 
+      // Sync People & Shared Expenses tables in FK-safe dependency order when multi-table transport is active
+      final transport = _transport;
+      if (transport is MultiTableCloudSyncTransport) {
+        final auxCounts = await _syncAuxiliaryTables(
+          transport: transport,
+          userId: activeUserId,
+          lastSyncedAt: lastSyncedAt,
+        );
+        if (auxCounts == null) {
+          return SyncResult.offline('Sync aborted: account session changed.');
+        }
+        pushed += auxCounts.pushed;
+        pulled += auxCounts.pulled;
+      }
+
       // 3. UPDATE SYNC TIMESTAMP
       await _dbService.setLastSyncedAt(
         userId: activeUserId,
@@ -387,7 +443,7 @@ class SyncService {
     await _dbService.beginCloudOnlyWipe(userId: userId);
 
     try {
-      await _transport.deleteAllUserTransactions(userId: userId);
+      await _deleteAllRemoteUserRecords(userId: userId);
       await _dbService.setCloudWipeMode(userId: userId, mode: null);
       return const CloudDeleteResult(
         success: true,
@@ -435,7 +491,7 @@ class SyncService {
     }
 
     try {
-      await _transport.deleteAllUserTransactions(userId: userId);
+      await _deleteAllRemoteUserRecords(userId: userId);
       await _dbService.deleteUserDataLocally(userId: userId);
       await _dbService.clearSyncMeta(userId: userId);
       return const CloudDeleteResult(
@@ -457,5 +513,127 @@ class SyncService {
       {required String userId}) async {
     await _dbService.enableCloudSyncForLocalRows(userId: userId);
     return syncNow(userId: userId);
+  }
+
+  static const List<String> _peopleTablesInPushOrder = [
+    'people',
+    'expense_groups',
+    'group_members',
+    'person_debts',
+    'group_expenses',
+    'group_expense_splits',
+    'debt_repayments',
+  ];
+
+  static Map<String, dynamic> _toSupabaseRow(
+      String table, Map<String, dynamic> sqliteRow) {
+    switch (table) {
+      case 'people':
+        return PersonContact.fromMap(sqliteRow).toSupabaseMap();
+      case 'expense_groups':
+        return ExpenseGroup.fromMap(sqliteRow).toSupabaseMap();
+      case 'group_members':
+        return GroupMember.fromMap(sqliteRow).toSupabaseMap();
+      case 'person_debts':
+        return PersonDebtRecord.fromMap(sqliteRow).toSupabaseMap();
+      case 'group_expenses':
+        return GroupExpense.fromMap(sqliteRow).toSupabaseMap();
+      case 'group_expense_splits':
+        return GroupExpenseSplit.fromMap(sqliteRow).toSupabaseMap();
+      case 'debt_repayments':
+        return DebtRepayment.fromMap(sqliteRow).toSupabaseMap();
+      default:
+        return sqliteRow;
+    }
+  }
+
+  static Map<String, dynamic> _toSqliteRow(
+      String table, Map<String, dynamic> remoteRow) {
+    switch (table) {
+      case 'people':
+        return PersonContact.fromMap(remoteRow).toMap();
+      case 'expense_groups':
+        return ExpenseGroup.fromMap(remoteRow).toMap();
+      case 'group_members':
+        return GroupMember.fromMap(remoteRow).toMap();
+      case 'person_debts':
+        return PersonDebtRecord.fromMap(remoteRow).toMap();
+      case 'group_expenses':
+        return GroupExpense.fromMap(remoteRow).toMap();
+      case 'group_expense_splits':
+        return GroupExpenseSplit.fromMap(remoteRow).toMap();
+      case 'debt_repayments':
+        return DebtRepayment.fromMap(remoteRow).toMap();
+      default:
+        return remoteRow;
+    }
+  }
+
+  Future<({int pushed, int pulled})?> _syncAuxiliaryTables({
+    required MultiTableCloudSyncTransport transport,
+    required String userId,
+    required String lastSyncedAt,
+  }) async {
+    int pushed = 0;
+    int pulled = 0;
+
+    // 1. Push all People & Shared Expense tables in dependency order
+    for (final tbl in _peopleTablesInPushOrder) {
+      final unsynced = await _dbService.getUnsyncedRowsForTable(
+        table: tbl,
+        userId: userId,
+        lastSyncedAt: lastSyncedAt,
+      );
+      if (unsynced.isNotEmpty) {
+        final payload = unsynced.map((r) => _toSupabaseRow(tbl, r)).toList();
+        await transport.upsertTableRows(tbl, payload);
+        pushed += payload.length;
+      }
+    }
+
+    // 2. Pull all People & Shared Expense tables in dependency order with LWW merge
+    for (final tbl in _peopleTablesInPushOrder) {
+      if (!transport.isReady || transport.currentUserId != userId) {
+        return null;
+      }
+      final remoteRows = await transport.fetchTableRowsUpdatedAfter(
+        table: tbl,
+        userId: userId,
+        afterIso: lastSyncedAt,
+      );
+      for (final raw in remoteRows) {
+        if (raw['user_id'] != userId) continue;
+        final mapped = _toSqliteRow(tbl, raw);
+        final id = mapped['id'] as String;
+        final localRow = await _dbService.getRowById(tbl, id);
+        if (localRow == null) {
+          await _dbService.upsertMergedRowForTable(tbl, mapped);
+          pulled++;
+        } else if (localRow['user_id'] == userId) {
+          final localDt =
+              DateTime.tryParse(localRow['updated_at'] as String? ?? '') ??
+                  DateTime.fromMillisecondsSinceEpoch(0);
+          final remoteDt =
+              DateTime.tryParse(mapped['updated_at'] as String? ?? '') ??
+                  DateTime.fromMillisecondsSinceEpoch(0);
+          if (remoteDt.isAfter(localDt)) {
+            await _dbService.upsertMergedRowForTable(tbl, mapped);
+            pulled++;
+          }
+        }
+      }
+    }
+
+    return (pushed: pushed, pulled: pulled);
+  }
+
+  Future<void> _deleteAllRemoteUserRecords({required String userId}) async {
+    final transport = _transport;
+    if (transport is MultiTableCloudSyncTransport) {
+      for (final tbl in _peopleTablesInPushOrder.reversed) {
+        await transport.deleteAllUserRowsFromTable(table: tbl, userId: userId);
+      }
+    }
+    await _transport.deleteAllUserTransactions(userId: userId);
   }
 }

@@ -210,24 +210,32 @@ class DashboardScreen extends StatelessWidget {
                   child: _QuickActionButton(
                     icon: Icons.upload_file,
                     label: 'Upload',
-                    onTap: () => onNavigate(5), // Upload Tab
+                    onTap: () => onNavigate(6), // Upload Tab
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _QuickActionButton(
+                    icon: Icons.people_outline,
+                    label: 'People',
+                    onTap: () => onNavigate(2), // People Tab
+                  ),
+                ),
+                const SizedBox(width: 8),
                 Expanded(
                   child: _QuickActionButton(
                     icon: Icons.inbox,
                     label: 'Review',
                     badgeCount: finance.pendingReviewCount,
-                    onTap: () => onNavigate(2), // Review Tab
+                    onTap: () => onNavigate(3), // Review Tab
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 Expanded(
                   child: _QuickActionButton(
                     icon: Icons.auto_awesome,
                     label: 'Ask AI',
-                    onTap: () => onNavigate(4), // Ask Tab
+                    onTap: () => onNavigate(5), // Ask Tab
                   ),
                 ),
               ],
@@ -255,7 +263,7 @@ class DashboardScreen extends StatelessWidget {
                           ),
                         ),
                         InkWell(
-                          onTap: () => onNavigate(3), // Insights Tab
+                          onTap: () => onNavigate(4), // Insights Tab
                           child: const Text(
                             'Details →',
                             style: TextStyle(

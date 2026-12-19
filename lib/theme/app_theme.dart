@@ -63,10 +63,9 @@ class AppTheme {
         selectedItemColor: primary,
         unselectedItemColor: textFaint,
         type: BottomNavigationBarType.fixed,
-        selectedLabelStyle:
-            TextStyle(fontSize: 10, fontWeight: FontWeight.w600),
+        selectedLabelStyle: TextStyle(fontSize: 9, fontWeight: FontWeight.w600),
         unselectedLabelStyle:
-            TextStyle(fontSize: 10, fontWeight: FontWeight.w500),
+            TextStyle(fontSize: 9, fontWeight: FontWeight.w500),
       ),
     );
   }

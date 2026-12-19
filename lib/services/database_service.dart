@@ -1,11 +1,25 @@
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
+import '../models/people_models.dart';
 import '../models/transaction_model.dart';
 import 'categorizer.dart';
 
 class DatabaseService {
+  static const int schemaVersion = 8;
   static const String localProfileId = 'local_profile';
+
+  /// All user-scoped synced tables in dependency-safe push order.
+  static const List<String> userScopedTables = [
+    'transactions',
+    'people',
+    'expense_groups',
+    'group_members',
+    'person_debts',
+    'group_expenses',
+    'group_expense_splits',
+    'debt_repayments',
+  ];
 
   static String resolveOwnerId(String? userId) =>
       (userId != null && userId.trim().isNotEmpty)
@@ -34,7 +48,7 @@ class DatabaseService {
 
     return await openDatabase(
       path,
-      version: 7,
+      version: schemaVersion,
       onCreate: _createDB,
       onUpgrade: _onUpgradeDB,
     );
@@ -125,6 +139,138 @@ class DatabaseService {
         value TEXT NOT NULL
       );
     ''');
+
+    await _createPeopleAndGroupsTables(db);
+  }
+
+  static Future<void> _createPeopleAndGroupsTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS people (
+        id TEXT PRIMARY KEY,
+        user_id TEXT,
+        name TEXT NOT NULL,
+        phone TEXT,
+        notes TEXT,
+        updated_at TEXT NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0,
+        sync_enabled INTEGER NOT NULL DEFAULT 1
+      );
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS person_debts (
+        id TEXT PRIMARY KEY,
+        user_id TEXT,
+        person_id TEXT NOT NULL,
+        direction TEXT NOT NULL CHECK (direction IN ('lent', 'borrowed')),
+        principal_amount INTEGER NOT NULL CHECK (principal_amount > 0),
+        paid_amount INTEGER NOT NULL DEFAULT 0 CHECK (paid_amount >= 0),
+        date TEXT NOT NULL,
+        reason TEXT,
+        due_date TEXT,
+        notes TEXT,
+        updated_at TEXT NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0,
+        sync_enabled INTEGER NOT NULL DEFAULT 1
+      );
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS expense_groups (
+        id TEXT PRIMARY KEY,
+        user_id TEXT,
+        name TEXT NOT NULL,
+        description TEXT,
+        updated_at TEXT NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0,
+        sync_enabled INTEGER NOT NULL DEFAULT 1
+      );
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS group_members (
+        id TEXT PRIMARY KEY,
+        user_id TEXT,
+        group_id TEXT NOT NULL,
+        person_id TEXT,
+        display_name TEXT NOT NULL,
+        is_self INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0,
+        sync_enabled INTEGER NOT NULL DEFAULT 1
+      );
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS group_expenses (
+        id TEXT PRIMARY KEY,
+        user_id TEXT,
+        group_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        total_amount INTEGER NOT NULL CHECK (total_amount > 0),
+        paid_by_member_id TEXT NOT NULL,
+        paid_by_is_self INTEGER NOT NULL DEFAULT 1,
+        split_mode TEXT NOT NULL DEFAULT 'equal',
+        category_name TEXT NOT NULL DEFAULT 'Food & Dining',
+        date TEXT NOT NULL,
+        notes TEXT,
+        linked_transaction_id TEXT,
+        updated_at TEXT NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0,
+        sync_enabled INTEGER NOT NULL DEFAULT 1
+      );
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS group_expense_splits (
+        id TEXT PRIMARY KEY,
+        user_id TEXT,
+        expense_id TEXT NOT NULL,
+        group_id TEXT NOT NULL,
+        member_id TEXT NOT NULL,
+        person_id TEXT,
+        member_name TEXT NOT NULL,
+        is_self INTEGER NOT NULL DEFAULT 0,
+        share_amount INTEGER NOT NULL CHECK (share_amount >= 0),
+        paid_amount INTEGER NOT NULL DEFAULT 0 CHECK (paid_amount >= 0),
+        updated_at TEXT NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0,
+        sync_enabled INTEGER NOT NULL DEFAULT 1
+      );
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS debt_repayments (
+        id TEXT PRIMARY KEY,
+        user_id TEXT,
+        person_id TEXT NOT NULL,
+        debt_id TEXT,
+        group_split_id TEXT,
+        amount INTEGER NOT NULL CHECK (amount > 0),
+        direction TEXT NOT NULL CHECK (direction IN ('received', 'paid')),
+        date TEXT NOT NULL,
+        notes TEXT,
+        updated_at TEXT NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0,
+        sync_enabled INTEGER NOT NULL DEFAULT 1
+      );
+    ''');
+
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_people_user ON people(user_id);',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_debts_user_person ON person_debts(user_id, person_id);',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_groups_user ON expense_groups(user_id);',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_group_members_group ON group_members(user_id, group_id);',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_group_expenses_group ON group_expenses(user_id, group_id);',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_group_splits_expense ON group_expense_splits(user_id, expense_id);',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_repayments_user_person ON debt_repayments(user_id, person_id);',
+    );
   }
 
   Future<void> _onUpgradeDB(Database db, int oldVersion, int newVersion) async {
@@ -292,6 +438,9 @@ class DatabaseService {
           "ALTER TABLE transactions ADD COLUMN source TEXT NOT NULL DEFAULT 'statement';",
         );
       }
+    }
+    if (oldVersion < 8 && newVersion >= 8) {
+      await _createPeopleAndGroupsTables(db);
     }
   }
 
@@ -914,14 +1063,25 @@ class DatabaseService {
     return count ?? 0;
   }
 
+  static Future<Set<String>> _existingTables(DatabaseExecutor exec) async {
+    final rows = await exec.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table';",
+    );
+    return rows.map((r) => r['name'] as String?).whereType<String>().toSet();
+  }
+
   Future<void> markUserRowsLocalOnly({required String userId}) async {
     final db = await database;
-    await db.update(
-      'transactions',
-      {'sync_enabled': 0},
-      where: 'user_id = ?',
-      whereArgs: [userId],
-    );
+    final present = await _existingTables(db);
+    for (final tbl in userScopedTables) {
+      if (!present.contains(tbl)) continue;
+      await db.update(
+        tbl,
+        {'sync_enabled': 0},
+        where: 'user_id = ?',
+        whereArgs: [userId],
+      );
+    }
   }
 
   /// Atomically marks retained local rows local-only (`sync_enabled = 0`) and records
@@ -929,12 +1089,16 @@ class DatabaseService {
   Future<void> beginCloudOnlyWipe({required String userId}) async {
     final db = await database;
     await db.transaction((txn) async {
-      await txn.update(
-        'transactions',
-        {'sync_enabled': 0},
-        where: 'user_id = ?',
-        whereArgs: [userId],
-      );
+      final present = await _existingTables(txn);
+      for (final tbl in userScopedTables) {
+        if (!present.contains(tbl)) continue;
+        await txn.update(
+          tbl,
+          {'sync_enabled': 0},
+          where: 'user_id = ?',
+          whereArgs: [userId],
+        );
+      }
       await txn.insert(
         'sync_meta',
         {'key': 'wipe_$userId', 'value': 'cloud_only'},
@@ -945,25 +1109,12 @@ class DatabaseService {
 
   Future<void> markUserRowsDeletedPendingPurge({required String userId}) async {
     final db = await database;
-    await db.update(
-      'transactions',
-      {
-        'deleted': 1,
-        'sync_enabled': 0,
-        'updated_at': DateTime.now().toUtc().toIso8601String(),
-      },
-      where: 'user_id = ?',
-      whereArgs: [userId],
-    );
-  }
-
-  /// Atomically hides local rows and records pending `purge_all` wipe before network delete.
-  Future<void> beginPurgeAllWipe({required String userId}) async {
-    final db = await database;
+    final present = await _existingTables(db);
     final now = DateTime.now().toUtc().toIso8601String();
-    await db.transaction((txn) async {
-      await txn.update(
-        'transactions',
+    for (final tbl in userScopedTables) {
+      if (!present.contains(tbl)) continue;
+      await db.update(
+        tbl,
         {
           'deleted': 1,
           'sync_enabled': 0,
@@ -972,6 +1123,28 @@ class DatabaseService {
         where: 'user_id = ?',
         whereArgs: [userId],
       );
+    }
+  }
+
+  /// Atomically hides local rows and records pending `purge_all` wipe before network delete.
+  Future<void> beginPurgeAllWipe({required String userId}) async {
+    final db = await database;
+    final now = DateTime.now().toUtc().toIso8601String();
+    await db.transaction((txn) async {
+      final present = await _existingTables(txn);
+      for (final tbl in userScopedTables) {
+        if (!present.contains(tbl)) continue;
+        await txn.update(
+          tbl,
+          {
+            'deleted': 1,
+            'sync_enabled': 0,
+            'updated_at': now,
+          },
+          where: 'user_id = ?',
+          whereArgs: [userId],
+        );
+      }
       await txn.insert(
         'sync_meta',
         {'key': 'wipe_$userId', 'value': 'purge_all'},
@@ -982,15 +1155,23 @@ class DatabaseService {
 
   Future<int> enableCloudSyncForLocalRows({required String userId}) async {
     final db = await database;
-    return await db.update(
-      'transactions',
-      {
-        'sync_enabled': 1,
-        'updated_at': DateTime.now().toUtc().toIso8601String(),
-      },
-      where: 'user_id = ? AND deleted = 0 AND sync_enabled = 0',
-      whereArgs: [userId],
-    );
+    final present = await _existingTables(db);
+    final now = DateTime.now().toUtc().toIso8601String();
+    int total = 0;
+    for (final tbl in userScopedTables) {
+      if (!present.contains(tbl)) continue;
+      final count = await db.update(
+        tbl,
+        {
+          'sync_enabled': 1,
+          'updated_at': now,
+        },
+        where: 'user_id = ? AND deleted = 0 AND sync_enabled = 0',
+        whereArgs: [userId],
+      );
+      if (tbl == 'transactions') total = count;
+    }
+    return total;
   }
 
   Future<TransactionModel?> getTransactionById(String id) async {
@@ -1027,30 +1208,356 @@ class DatabaseService {
           'Target account userId must be an authenticated user.');
     }
     final db = await database;
-    return await db.update(
-      'transactions',
-      {
-        'user_id': userId,
-        'sync_enabled': 1,
-        'updated_at': DateTime.now().toUtc().toIso8601String(),
-      },
-      where: 'deleted = 0 AND (user_id = ? OR user_id IS NULL OR user_id = "")',
-      whereArgs: [localProfileId],
-    );
+    final now = DateTime.now().toUtc().toIso8601String();
+    int txMoved = 0;
+    await db.transaction((txn) async {
+      final present = await _existingTables(txn);
+      for (final tbl in userScopedTables) {
+        if (!present.contains(tbl)) continue;
+        final count = await txn.update(
+          tbl,
+          {
+            'user_id': userId,
+            'sync_enabled': 1,
+            'updated_at': now,
+          },
+          where:
+              'deleted = 0 AND (user_id = ? OR user_id IS NULL OR user_id = "")',
+          whereArgs: [localProfileId],
+        );
+        if (tbl == 'transactions') txMoved = count;
+      }
+    });
+    return txMoved;
   }
 
   Future<void> deleteUserDataLocally({required String userId}) async {
     final db = await database;
-    await db.delete('transactions', where: 'user_id = ?', whereArgs: [userId]);
+    final present = await _existingTables(db);
+    for (final tbl in userScopedTables.reversed) {
+      if (!present.contains(tbl)) continue;
+      await db.delete(tbl, where: 'user_id = ?', whereArgs: [userId]);
+    }
   }
 
   Future<void> deleteUnassignedLocalData() async {
     final db = await database;
-    await db.delete(
-      'transactions',
-      where: 'user_id = ? OR user_id IS NULL OR user_id = ""',
-      whereArgs: [localProfileId],
+    final present = await _existingTables(db);
+    for (final tbl in userScopedTables.reversed) {
+      if (!present.contains(tbl)) continue;
+      await db.delete(
+        tbl,
+        where: 'user_id = ? OR user_id IS NULL OR user_id = ""',
+        whereArgs: [localProfileId],
+      );
+    }
+  }
+
+  // --- People & Shared Expenses Queries ---
+
+  Future<List<PersonContact>> getPeople({String? userId}) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId);
+    final rows = await db.query(
+      'people',
+      where: 'deleted = 0 AND user_id = ?',
+      whereArgs: [ownerId],
+      orderBy: 'LOWER(name) ASC',
     );
+    return rows.map(PersonContact.fromMap).toList();
+  }
+
+  Future<void> upsertPerson(PersonContact person, {String? userId}) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId ?? person.userId);
+    final scoped = person.copyWith(
+      userId: ownerId,
+      syncEnabled: ownerId == localProfileId ? false : person.syncEnabled,
+    );
+    await db.insert(
+      'people',
+      scoped.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<PersonDebtRecord>> getPersonDebts({String? userId}) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId);
+    final rows = await db.query(
+      'person_debts',
+      where: 'deleted = 0 AND user_id = ?',
+      whereArgs: [ownerId],
+      orderBy: 'date DESC, updated_at DESC',
+    );
+    return rows.map(PersonDebtRecord.fromMap).toList();
+  }
+
+  Future<void> insertPersonDebt(PersonDebtRecord debt, {String? userId}) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId ?? debt.userId);
+    final scoped = debt.copyWith(
+      userId: ownerId,
+      syncEnabled: ownerId == localProfileId ? false : debt.syncEnabled,
+    );
+    await db.insert(
+      'person_debts',
+      scoped.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<DebtRepayment>> getDebtRepayments({String? userId}) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId);
+    final rows = await db.query(
+      'debt_repayments',
+      where: 'deleted = 0 AND user_id = ?',
+      whereArgs: [ownerId],
+      orderBy: 'date DESC, updated_at DESC',
+    );
+    return rows.map(DebtRepayment.fromMap).toList();
+  }
+
+  /// Atomically records a partial or full repayment and updates the linked debt or split balance.
+  Future<void> recordRepayment(DebtRepayment repayment,
+      {String? userId}) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId ?? repayment.userId);
+    final now = DateTime.now().toUtc().toIso8601String();
+    final scoped = repayment.copyWith(
+      userId: ownerId,
+      syncEnabled: ownerId == localProfileId ? false : repayment.syncEnabled,
+      updatedAt: now,
+    );
+
+    await db.transaction((txn) async {
+      await txn.insert(
+        'debt_repayments',
+        scoped.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+
+      if (scoped.debtId != null) {
+        final rows = await txn.query(
+          'person_debts',
+          where: 'id = ? AND user_id = ? AND deleted = 0',
+          whereArgs: [scoped.debtId, ownerId],
+          limit: 1,
+        );
+        if (rows.isNotEmpty) {
+          final debt = PersonDebtRecord.fromMap(rows.first);
+          final nextPaid =
+              (debt.paidAmount + scoped.amount).clamp(0, debt.principalAmount);
+          await txn.update(
+            'person_debts',
+            {'paid_amount': nextPaid, 'updated_at': now},
+            where: 'id = ? AND user_id = ?',
+            whereArgs: [debt.id, ownerId],
+          );
+        }
+      }
+
+      if (scoped.groupSplitId != null) {
+        final rows = await txn.query(
+          'group_expense_splits',
+          where: 'id = ? AND user_id = ? AND deleted = 0',
+          whereArgs: [scoped.groupSplitId, ownerId],
+          limit: 1,
+        );
+        if (rows.isNotEmpty) {
+          final split = GroupExpenseSplit.fromMap(rows.first);
+          final nextPaid =
+              (split.paidAmount + scoped.amount).clamp(0, split.shareAmount);
+          await txn.update(
+            'group_expense_splits',
+            {'paid_amount': nextPaid, 'updated_at': now},
+            where: 'id = ? AND user_id = ?',
+            whereArgs: [split.id, ownerId],
+          );
+        }
+      }
+    });
+  }
+
+  Future<List<ExpenseGroup>> getExpenseGroups({String? userId}) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId);
+    final rows = await db.query(
+      'expense_groups',
+      where: 'deleted = 0 AND user_id = ?',
+      whereArgs: [ownerId],
+      orderBy: 'updated_at DESC',
+    );
+    return rows.map(ExpenseGroup.fromMap).toList();
+  }
+
+  Future<List<GroupMember>> getGroupMembers({String? userId}) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId);
+    final rows = await db.query(
+      'group_members',
+      where: 'deleted = 0 AND user_id = ?',
+      whereArgs: [ownerId],
+      orderBy: 'is_self DESC, LOWER(display_name) ASC',
+    );
+    return rows.map(GroupMember.fromMap).toList();
+  }
+
+  Future<void> createGroupWithMembers({
+    required ExpenseGroup group,
+    required List<GroupMember> members,
+    String? userId,
+  }) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId ?? group.userId);
+    final syncFlag = ownerId != localProfileId;
+    await db.transaction((txn) async {
+      await txn.insert(
+        'expense_groups',
+        group.copyWith(userId: ownerId, syncEnabled: syncFlag).toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      for (final m in members) {
+        await txn.insert(
+          'group_members',
+          m.copyWith(userId: ownerId, syncEnabled: syncFlag).toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+  }
+
+  Future<void> upsertGroupMember(GroupMember member, {String? userId}) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId ?? member.userId);
+    final scoped = member.copyWith(
+      userId: ownerId,
+      syncEnabled: ownerId != localProfileId,
+    );
+    await db.insert(
+      'group_members',
+      scoped.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> softDeleteGroupMember(String memberId, {String? userId}) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId);
+    await db.update(
+      'group_members',
+      {
+        'deleted': 1,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      },
+      where: 'id = ? AND user_id = ? AND is_self = 0',
+      whereArgs: [memberId, ownerId],
+    );
+  }
+
+  Future<List<GroupExpense>> getGroupExpenses({String? userId}) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId);
+    final rows = await db.query(
+      'group_expenses',
+      where: 'deleted = 0 AND user_id = ?',
+      whereArgs: [ownerId],
+      orderBy: 'date DESC, updated_at DESC',
+    );
+    return rows.map(GroupExpense.fromMap).toList();
+  }
+
+  Future<List<GroupExpenseSplit>> getGroupExpenseSplits(
+      {String? userId}) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId);
+    final rows = await db.query(
+      'group_expense_splits',
+      where: 'deleted = 0 AND user_id = ?',
+      whereArgs: [ownerId],
+    );
+    return rows.map(GroupExpenseSplit.fromMap).toList();
+  }
+
+  /// Atomically records a shared group expense, its member splits, and—when You paid—
+  /// records strictly YOUR personal share in `transactions` (never inflating personal expenses
+  /// with recoverable amounts paid on behalf of others).
+  Future<void> createGroupExpense({
+    required GroupExpense expense,
+    required List<GroupExpenseSplit> splits,
+    TransactionModel? personalShareTransaction,
+    String? userId,
+  }) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId ?? expense.userId);
+    final syncFlag = ownerId != localProfileId;
+
+    await db.transaction((txn) async {
+      String? linkedTxId = expense.linkedTransactionId;
+      if (personalShareTransaction != null) {
+        final scopedTx = personalShareTransaction.copyWith(
+          userId: ownerId,
+          syncEnabled: syncFlag,
+        );
+        await txn.insert(
+          'transactions',
+          scopedTx.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+        linkedTxId = scopedTx.id;
+      }
+
+      await txn.insert(
+        'group_expenses',
+        expense
+            .copyWith(
+              userId: ownerId,
+              linkedTransactionId: linkedTxId,
+              syncEnabled: syncFlag,
+            )
+            .toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+
+      for (final split in splits) {
+        await txn.insert(
+          'group_expense_splits',
+          split.copyWith(userId: ownerId, syncEnabled: syncFlag).toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+  }
+
+  // --- Generic Table Helpers for Multi-Table Cloud Sync ---
+
+  Future<List<Map<String, dynamic>>> getUnsyncedRowsForTable({
+    required String table,
+    required String userId,
+    required String lastSyncedAt,
+  }) async {
+    if (userId.isEmpty || userId == localProfileId) return [];
+    final db = await database;
+    return await db.query(
+      table,
+      where: 'user_id = ? AND sync_enabled = 1 AND updated_at > ?',
+      whereArgs: [userId, lastSyncedAt],
+    );
+  }
+
+  Future<Map<String, dynamic>?> getRowById(String table, String id) async {
+    final db = await database;
+    final rows = await db.query(table, where: 'id = ?', whereArgs: [id]);
+    return rows.isEmpty ? null : rows.first;
+  }
+
+  Future<void> upsertMergedRowForTable(
+    String table,
+    Map<String, dynamic> row,
+  ) async {
+    final db = await database;
+    await db.insert(table, row, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   Future<String?> getCloudWipeMode({required String userId}) async {

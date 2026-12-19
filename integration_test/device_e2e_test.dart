@@ -5,6 +5,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:ledgerlens/models/transaction_model.dart';
 import 'package:ledgerlens/providers/finance_provider.dart';
 import 'package:ledgerlens/screens/dashboard_screen.dart';
+import 'package:ledgerlens/screens/people_screen.dart';
 import 'package:ledgerlens/screens/review_screen.dart';
 import 'package:ledgerlens/screens/settings_screen.dart';
 import 'package:ledgerlens/screens/transactions_screen.dart';
@@ -75,8 +76,9 @@ void main() {
           'review_status': 'confirmed',
           'hash': 'hash-legacy-dev-1',
         });
-        await DatabaseService.upgradeSchema(db, 1, 7);
-        await db.setVersion(7);
+        await DatabaseService.upgradeSchema(
+            db, 1, DatabaseService.schemaVersion);
+        await db.setVersion(DatabaseService.schemaVersion);
 
         final dbService = DatabaseService.withDatabase(db);
         final rowsAfterUpgrade =
@@ -140,7 +142,7 @@ void main() {
 
         final dummyTarget = await openDatabase(
           restorePath,
-          version: 7,
+          version: DatabaseService.schemaVersion,
           onCreate: (d, _) => DatabaseService.createSchema(d),
         );
         final dummyService = DatabaseService.withDatabase(dummyTarget);
@@ -220,9 +222,10 @@ void main() {
       Navigator.of(tester.element(find.text('Quick-Add Entry'))).pop();
       await tester.pumpAndSettle();
 
-      // Render Transactions, Review, Upload, and Settings screens cleanly
+      // Render Transactions, People, Review, Upload, and Settings screens cleanly
       for (final screen in const [
         TransactionsScreen(),
+        PeopleScreen(),
         ReviewScreen(),
         UploadScreen(),
         SettingsScreen(),

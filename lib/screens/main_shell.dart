@@ -6,6 +6,7 @@ import '../theme/app_theme.dart';
 import '../widgets/quick_add_sheet.dart';
 import 'dashboard_screen.dart';
 import 'transactions_screen.dart';
+import 'people_screen.dart';
 import 'review_screen.dart';
 import 'insights_screen.dart';
 import 'ask_screen.dart';
@@ -168,6 +169,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     final pages = [
       DashboardScreen(onNavigate: _onTabSelected),
       const TransactionsScreen(),
+      const PeopleScreen(),
       const ReviewScreen(),
       const InsightsScreen(),
       const AskScreen(),
@@ -175,7 +177,8 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
       const SettingsScreen(),
     ];
 
-    final showQuickAdd = _currentIndex <= 2;
+    final showQuickAdd =
+        _currentIndex == 0 || _currentIndex == 1 || _currentIndex == 3;
 
     return Scaffold(
       body: IndexedStack(
@@ -226,6 +229,11 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                 icon: Icon(Icons.receipt_long_outlined),
                 activeIcon: Icon(Icons.receipt_long),
                 label: 'Txns',
+              ),
+              const BottomNavigationBarItem(
+                icon: Icon(Icons.people_outline),
+                activeIcon: Icon(Icons.people),
+                label: 'People',
               ),
               BottomNavigationBarItem(
                 icon: Badge(

@@ -1,8 +1,11 @@
 import 'package:flutter/foundation.dart';
+import '../models/people_models.dart';
 import '../models/transaction_model.dart';
 import '../services/backup_service.dart';
+import '../services/categorizer.dart';
 import '../services/database_service.dart';
 import '../services/gemini_service.dart';
+import '../services/people_ledger_service.dart';
 import '../services/query_engine.dart';
 import '../services/security_service.dart';
 import '../services/sms_ingestion_service.dart';
@@ -12,6 +15,13 @@ import '../services/sync_service.dart';
 class FinanceProvider extends ChangeNotifier {
   List<TransactionModel> _allTransactions = [];
   List<TransactionModel> _reviewQueue = [];
+  List<PersonContact> _people = [];
+  List<PersonDebtRecord> _personDebts = [];
+  List<DebtRepayment> _debtRepayments = [];
+  List<ExpenseGroup> _expenseGroups = [];
+  List<GroupMember> _groupMembers = [];
+  List<GroupExpense> _groupExpenses = [];
+  List<GroupExpenseSplit> _groupSplits = [];
   bool _isLoading = true;
   bool _hasGeminiApiKey = false;
 
@@ -77,6 +87,24 @@ class FinanceProvider extends ChangeNotifier {
   List<TransactionModel> get reviewQueue => _reviewQueue;
   int get pendingReviewCount => _reviewQueue.length;
   bool get isLoading => _isLoading;
+
+  // People & Shared Expenses getters
+  List<PersonContact> get people => _people;
+  List<PersonDebtRecord> get personDebts => _personDebts;
+  List<DebtRepayment> get debtRepayments => _debtRepayments;
+  List<ExpenseGroup> get expenseGroups => _expenseGroups;
+  List<GroupMember> get groupMembers => _groupMembers;
+  List<GroupExpense> get groupExpenses => _groupExpenses;
+  List<GroupExpenseSplit> get groupSplits => _groupSplits;
+
+  OverallPeopleSummary get peopleSummary => PeopleLedgerService.computeSummary(
+        people: _people,
+        debts: _personDebts,
+        repayments: _debtRepayments,
+        members: _groupMembers,
+        expenses: _groupExpenses,
+        splits: _groupSplits,
+      );
 
   // Financial Computations
   double get totalIncome {
@@ -253,6 +281,7 @@ class FinanceProvider extends ChangeNotifier {
           .getAllTransactions(userId: expectedUserId);
       _reviewQueue =
           await DatabaseService.instance.getReviewQueue(userId: expectedUserId);
+      await _loadPeopleData(expectedUserId);
       await _refreshSyncMeta();
       return result;
     } finally {
@@ -310,6 +339,7 @@ class FinanceProvider extends ChangeNotifier {
           .getAllTransactions(userId: _currentUserId);
       _reviewQueue =
           await DatabaseService.instance.getReviewQueue(userId: _currentUserId);
+      await _loadPeopleData(_currentUserId);
       await _refreshSyncMeta();
       return result;
     } finally {
@@ -333,6 +363,17 @@ class FinanceProvider extends ChangeNotifier {
     await checkSecurityConfig();
   }
 
+  Future<void> _loadPeopleData(String? userId) async {
+    final db = DatabaseService.instance;
+    _people = await db.getPeople(userId: userId);
+    _personDebts = await db.getPersonDebts(userId: userId);
+    _debtRepayments = await db.getDebtRepayments(userId: userId);
+    _expenseGroups = await db.getExpenseGroups(userId: userId);
+    _groupMembers = await db.getGroupMembers(userId: userId);
+    _groupExpenses = await db.getGroupExpenses(userId: userId);
+    _groupSplits = await db.getGroupExpenseSplits(userId: userId);
+  }
+
   Future<void> loadData() async {
     _isLoading = true;
     notifyListeners();
@@ -341,10 +382,325 @@ class FinanceProvider extends ChangeNotifier {
         .getAllTransactions(userId: _currentUserId);
     _reviewQueue =
         await DatabaseService.instance.getReviewQueue(userId: _currentUserId);
+    await _loadPeopleData(_currentUserId);
     await _refreshSyncMeta();
 
     _isLoading = false;
     notifyListeners();
+  }
+
+  // --- People & Shared Expenses Actions ---
+
+  Future<PersonContact> findOrCreatePerson(String rawName,
+      {String? phone}) async {
+    final cleaned = rawName.trim();
+    if (cleaned.isEmpty) {
+      throw ArgumentError('Person name cannot be empty.');
+    }
+    final existing = _people.where(
+      (p) => !p.deleted && p.name.trim().toLowerCase() == cleaned.toLowerCase(),
+    );
+    if (existing.isNotEmpty) {
+      return existing.first;
+    }
+
+    final person = PersonContact(
+      id: UuidGenerator.v4(),
+      userId: _currentUserId,
+      name: cleaned,
+      phone: phone?.trim().isEmpty == true ? null : phone?.trim(),
+      syncEnabled: isSignedIn,
+    );
+    await DatabaseService.instance.upsertPerson(person, userId: _currentUserId);
+    await _loadPeopleData(_currentUserId);
+    notifyListeners();
+    return person;
+  }
+
+  Future<void> recordPersonDebt({
+    required String personName,
+    required String direction, // 'lent' | 'borrowed'
+    required int amountPaise,
+    required String dateIso,
+    String? reason,
+    String? dueDate,
+    String? notes,
+  }) async {
+    if (amountPaise <= 0) {
+      throw ArgumentError('Amount must be greater than ₹0.');
+    }
+    final person = await findOrCreatePerson(personName);
+    final debt = PersonDebtRecord(
+      id: UuidGenerator.v4(),
+      userId: _currentUserId,
+      personId: person.id,
+      direction: direction,
+      principalAmount: amountPaise,
+      paidAmount: 0,
+      date: dateIso,
+      reason: reason?.trim().isEmpty == true ? null : reason?.trim(),
+      dueDate: dueDate?.trim().isEmpty == true ? null : dueDate?.trim(),
+      notes: notes?.trim().isEmpty == true ? null : notes?.trim(),
+      syncEnabled: isSignedIn,
+    );
+    await DatabaseService.instance
+        .insertPersonDebt(debt, userId: _currentUserId);
+    await loadData();
+    if (isSignedIn) {
+      syncNow();
+    }
+  }
+
+  Future<void> recordDebtRepayment({
+    required String personId,
+    String? debtId,
+    String? groupSplitId,
+    required int amountPaise,
+    required String direction, // 'received' | 'paid'
+    required String dateIso,
+    String? notes,
+  }) async {
+    if (amountPaise <= 0) {
+      throw ArgumentError('Repayment amount must be greater than ₹0.');
+    }
+    final repayment = DebtRepayment(
+      id: UuidGenerator.v4(),
+      userId: _currentUserId,
+      personId: personId,
+      debtId: debtId,
+      groupSplitId: groupSplitId,
+      amount: amountPaise,
+      direction: direction,
+      date: dateIso,
+      notes: notes?.trim().isEmpty == true ? null : notes?.trim(),
+      syncEnabled: isSignedIn,
+    );
+    await DatabaseService.instance
+        .recordRepayment(repayment, userId: _currentUserId);
+    await loadData();
+    if (isSignedIn) {
+      syncNow();
+    }
+  }
+
+  Future<ExpenseGroup> createExpenseGroup({
+    required String name,
+    String? description,
+    required List<String> memberNames,
+  }) async {
+    final cleanedName = name.trim();
+    if (cleanedName.isEmpty) {
+      throw ArgumentError('Group name cannot be empty.');
+    }
+    final groupId = UuidGenerator.v4();
+    final group = ExpenseGroup(
+      id: groupId,
+      userId: _currentUserId,
+      name: cleanedName,
+      description:
+          description?.trim().isEmpty == true ? null : description?.trim(),
+      syncEnabled: isSignedIn,
+    );
+
+    final members = <GroupMember>[
+      GroupMember(
+        id: UuidGenerator.v4(),
+        userId: _currentUserId,
+        groupId: groupId,
+        displayName: 'You',
+        isSelf: true,
+        syncEnabled: isSignedIn,
+      ),
+    ];
+
+    final seenNames = <String>{'you'};
+    for (final rawMember in memberNames) {
+      final cleanMember = rawMember.trim();
+      if (cleanMember.isEmpty ||
+          seenNames.contains(cleanMember.toLowerCase())) {
+        continue;
+      }
+      seenNames.add(cleanMember.toLowerCase());
+      final person = await findOrCreatePerson(cleanMember);
+      members.add(GroupMember(
+        id: UuidGenerator.v4(),
+        userId: _currentUserId,
+        groupId: groupId,
+        personId: person.id,
+        displayName: person.name,
+        isSelf: false,
+        syncEnabled: isSignedIn,
+      ));
+    }
+
+    await DatabaseService.instance.createGroupWithMembers(
+      group: group,
+      members: members,
+      userId: _currentUserId,
+    );
+    await loadData();
+    if (isSignedIn) {
+      syncNow();
+    }
+    return group;
+  }
+
+  Future<void> addMemberToGroup({
+    required String groupId,
+    required String memberName,
+  }) async {
+    final cleanName = memberName.trim();
+    if (cleanName.isEmpty || cleanName.toLowerCase() == 'you') return;
+    final alreadyExists = _groupMembers.any((m) =>
+        m.groupId == groupId &&
+        !m.deleted &&
+        m.displayName.trim().toLowerCase() == cleanName.toLowerCase());
+    if (alreadyExists) return;
+
+    final person = await findOrCreatePerson(cleanName);
+    final member = GroupMember(
+      id: UuidGenerator.v4(),
+      userId: _currentUserId,
+      groupId: groupId,
+      personId: person.id,
+      displayName: person.name,
+      isSelf: false,
+      syncEnabled: isSignedIn,
+    );
+    await DatabaseService.instance
+        .upsertGroupMember(member, userId: _currentUserId);
+    await loadData();
+    if (isSignedIn) {
+      syncNow();
+    }
+  }
+
+  Future<void> removeMemberFromGroup(String memberId) async {
+    await DatabaseService.instance
+        .softDeleteGroupMember(memberId, userId: _currentUserId);
+    await loadData();
+    if (isSignedIn) {
+      syncNow();
+    }
+  }
+
+  /// Records a group expense and separates personal spending from recoverable amounts
+  /// paid on behalf of others (Accounting Rule #5).
+  Future<void> recordGroupExpense({
+    required String groupId,
+    required String title,
+    required int totalAmountPaise,
+    required String paidByMemberId,
+    required String splitMode, // 'equal' | 'custom'
+    required Map<String, int> memberSharesPaise,
+    required String categoryName,
+    required String dateIso,
+    String? notes,
+  }) async {
+    final cleanTitle = title.trim();
+    if (cleanTitle.isEmpty) {
+      throw ArgumentError('Expense title cannot be empty.');
+    }
+    if (totalAmountPaise <= 0) {
+      throw ArgumentError('Total bill must be greater than ₹0.');
+    }
+    PeopleLedgerService.validateCustomSplits(
+      totalAmountPaise,
+      memberSharesPaise.values.toList(),
+    );
+
+    final group = _expenseGroups.firstWhere((g) => g.id == groupId);
+    final membersInGroup =
+        _groupMembers.where((m) => m.groupId == groupId && !m.deleted).toList();
+    final payer = membersInGroup.firstWhere((m) => m.id == paidByMemberId);
+    final expenseId = UuidGenerator.v4();
+
+    int selfSharePaise = 0;
+    final splits = <GroupExpenseSplit>[];
+    for (final m in membersInGroup) {
+      final share = memberSharesPaise[m.id] ?? 0;
+      if (share == 0 && !m.isSelf) continue;
+      if (m.isSelf) {
+        selfSharePaise = share;
+      }
+      final isPayer = m.id == payer.id;
+      splits.add(GroupExpenseSplit(
+        id: UuidGenerator.v4(),
+        userId: _currentUserId,
+        expenseId: expenseId,
+        groupId: groupId,
+        memberId: m.id,
+        personId: m.personId,
+        memberName: m.displayName,
+        isSelf: m.isSelf,
+        shareAmount: share,
+        paidAmount: isPayer ? share : 0,
+        syncEnabled: isSignedIn,
+      ));
+    }
+
+    // Accounting Rule #5: Record strictly YOUR share as personal expense when you pay the bill
+    TransactionModel? personalTx;
+    if (payer.isSelf && selfSharePaise > 0) {
+      final recoverable = totalAmountPaise - selfSharePaise;
+      final desc =
+          'GROUP (${group.name}): $cleanTitle (Your share ${formatInrPaise(selfSharePaise)} of ${formatInrPaise(totalAmountPaise)})';
+      final fp = DeduplicationService.generateFingerprint(
+        date: dateIso,
+        direction: 'debit',
+        amount: selfSharePaise,
+        cleanMerchantName: '$cleanTitle (${group.name})',
+        rawDescription: '$desc|$expenseId',
+      );
+      personalTx = TransactionModel(
+        id: UuidGenerator.v4(),
+        userId: _currentUserId,
+        date: dateIso,
+        amount: selfSharePaise,
+        direction: 'debit',
+        rawDescription: desc,
+        cleanMerchantName: '$cleanTitle (${group.name})',
+        categoryId: CategorizerService.categoryIdForName(categoryName),
+        categoryName: categoryName,
+        confidence: 1.0,
+        reviewStatus: ReviewStatuses.confirmed,
+        hash: fp,
+        fingerprint: fp,
+        bankFormat: 'GROUP',
+        source: TransactionSources.manual,
+        notes: recoverable > 0
+            ? 'Personal share only; ${formatInrPaise(recoverable)} paid on behalf of group'
+            : notes?.trim(),
+        syncEnabled: isSignedIn,
+      );
+    }
+
+    final expense = GroupExpense(
+      id: expenseId,
+      userId: _currentUserId,
+      groupId: groupId,
+      title: cleanTitle,
+      totalAmount: totalAmountPaise,
+      paidByMemberId: payer.id,
+      paidByIsSelf: payer.isSelf,
+      splitMode: splitMode,
+      categoryName: categoryName,
+      date: dateIso,
+      notes: notes?.trim().isEmpty == true ? null : notes?.trim(),
+      linkedTransactionId: personalTx?.id,
+      syncEnabled: isSignedIn,
+    );
+
+    await DatabaseService.instance.createGroupExpense(
+      expense: expense,
+      splits: splits,
+      personalShareTransaction: personalTx,
+      userId: _currentUserId,
+    );
+    await loadData();
+    if (isSignedIn) {
+      syncNow();
+    }
   }
 
   Future<void> confirmReview(String id, {String? categoryName}) async {

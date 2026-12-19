@@ -317,7 +317,7 @@ class BackupService {
         final upgradedDb = await dbFactoryToUse.openDatabase(
           dbPath,
           options: OpenDatabaseOptions(
-            version: 7,
+            version: DatabaseService.schemaVersion,
             onCreate: (db, _) => DatabaseService.createSchema(db),
             onUpgrade: (db, oldV, newV) =>
                 DatabaseService.upgradeSchema(db, oldV, newV),
