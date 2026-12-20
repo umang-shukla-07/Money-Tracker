@@ -16,7 +16,7 @@ Anyone can install **LedgerLens v1.0.0** directly on an Android phone (Android 6
 ### Install steps on phone
 1. Open the direct download link above on your Android phone and download `LedgerLens-v1.0.0.apk`.
 2. Tap the downloaded file and allow **Install unknown apps** for your browser/file manager if prompted.
-3. Open **LedgerLens** and start importing CSV/TXT bank statements, scanning bank SMS alerts, tracking shared expenses in **People**, or adding cash entries with **`+`**.
+3. Open **LedgerLens** and start importing CSV, TXT, Excel (`.xlsx`/`.xls`), or PDF bank statements (including password-protected files), scanning bank SMS alerts, tracking shared expenses in **People**, or adding cash entries with **`+`**.
 
 *(Note: This release APK is currently built with default debug signing so anyone can sideload immediately. When you generate a personal release `.jks` keystore below, export a `.llbak` backup first if upgrading from this build.)*
 
