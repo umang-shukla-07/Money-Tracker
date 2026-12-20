@@ -114,67 +114,125 @@ class IndianNumberParser {
 }
 
 class IndianDateParser {
-  /// Parses DD/MM/YYYY, DD-MM-YYYY, DD/MM/YY, DD-Mon-YYYY (e.g. 01-Oct-2024), YYYY-MM-DD
-  /// into standardized ISO 'YYYY-MM-DD'. Returns null if parsing fails.
+  static const Map<String, String> _monthNames = {
+    'jan': '01',
+    'january': '01',
+    'feb': '02',
+    'february': '02',
+    'mar': '03',
+    'march': '03',
+    'apr': '04',
+    'april': '04',
+    'may': '05',
+    'jun': '06',
+    'june': '06',
+    'jul': '07',
+    'july': '07',
+    'aug': '08',
+    'august': '08',
+    'sep': '09',
+    'sept': '09',
+    'september': '09',
+    'oct': '10',
+    'october': '10',
+    'nov': '11',
+    'november': '11',
+    'dec': '12',
+    'december': '12',
+  };
+
+  static String? _validatedIso(int year, int month, int day) {
+    if (year < 1900 ||
+        year > 2100 ||
+        month < 1 ||
+        month > 12 ||
+        day < 1 ||
+        day > 31) {
+      return null;
+    }
+    final dt = DateTime(year, month, day);
+    if (dt.year != year || dt.month != month || dt.day != day) {
+      return null;
+    }
+    return '${year.toString().padLeft(4, '0')}-${month.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')}';
+  }
+
+  /// Parses DD/MM/YYYY, DD-MM-YYYY, DD/MM/YY, DD-Mon-YYYY, MMM d yyyy, d MMM yyyy,
+  /// and ISO YYYY-MM-DD (or YYYY/MM/DD) into standardized ISO 'YYYY-MM-DD'.
   static String? parseToIso(dynamic raw) {
     if (raw == null) return null;
-    final str = raw.toString().trim();
+    final str = raw.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
     if (str.isEmpty) return null;
 
-    // Already ISO YYYY-MM-DD
-    if (RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(str)) {
-      return str;
+    // Already ISO YYYY-MM-DD or YYYY/MM/DD
+    final isoMatch =
+        RegExp(r'^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$').firstMatch(str);
+    if (isoMatch != null) {
+      return _validatedIso(
+        int.parse(isoMatch.group(1)!),
+        int.parse(isoMatch.group(2)!),
+        int.parse(isoMatch.group(3)!),
+      );
     }
 
     // DD/MM/YYYY or DD-MM-YYYY
     final ddmmyyyyMatch =
         RegExp(r'^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$').firstMatch(str);
     if (ddmmyyyyMatch != null) {
-      final day = ddmmyyyyMatch.group(1)!.padLeft(2, '0');
-      final month = ddmmyyyyMatch.group(2)!.padLeft(2, '0');
-      final year = ddmmyyyyMatch.group(3)!;
-      return '$year-$month-$day';
+      return _validatedIso(
+        int.parse(ddmmyyyyMatch.group(3)!),
+        int.parse(ddmmyyyyMatch.group(2)!),
+        int.parse(ddmmyyyyMatch.group(1)!),
+      );
     }
 
     // DD/MM/YY
     final ddmmyyMatch =
         RegExp(r'^(\d{1,2})[/-](\d{1,2})[/-](\d{2})$').firstMatch(str);
     if (ddmmyyMatch != null) {
-      final day = ddmmyyMatch.group(1)!.padLeft(2, '0');
-      final month = ddmmyyMatch.group(2)!.padLeft(2, '0');
       final yy = int.parse(ddmmyyMatch.group(3)!);
-      final year = (yy < 50 ? 2000 + yy : 1900 + yy).toString();
-      return '$year-$month-$day';
+      final year = yy < 50 ? 2000 + yy : 1900 + yy;
+      return _validatedIso(
+        year,
+        int.parse(ddmmyyMatch.group(2)!),
+        int.parse(ddmmyyMatch.group(1)!),
+      );
     }
 
-    // DD-Mon-YYYY or DD-Mon-YY (e.g. 15-Sep-2024, 01-OCT-24, 15/Sep/2024)
-    final monMap = {
-      'jan': '01',
-      'feb': '02',
-      'mar': '03',
-      'apr': '04',
-      'may': '05',
-      'jun': '06',
-      'jul': '07',
-      'aug': '08',
-      'sep': '09',
-      'oct': '10',
-      'nov': '11',
-      'dec': '12',
-    };
-    final ddMonMatch =
-        RegExp(r'^(\d{1,2})[/-]([A-Za-z]{3})[/-](\d{2,4})$').firstMatch(str);
-    if (ddMonMatch != null) {
-      final day = ddMonMatch.group(1)!.padLeft(2, '0');
-      final monStr = ddMonMatch.group(2)!.toLowerCase();
-      final month = monMap[monStr];
-      if (month != null) {
-        var yearStr = ddMonMatch.group(3)!;
-        if (yearStr.length == 2) {
-          final yy = int.parse(yearStr);
-          yearStr = (yy < 50 ? 2000 + yy : 1900 + yy).toString();
+    // d MMM yyyy / d-MMM-yyyy / d MMM, yyyy (e.g. 01-Oct-2024, 01 Jun, 2026, 16 Nov 2026)
+    final dMonYMatch =
+        RegExp(r'^(\d{1,2})[\s/-]+([A-Za-z]{3,9}),?[\s/-]+(\d{2,4})$')
+            .firstMatch(str);
+    if (dMonYMatch != null) {
+      final mon = _monthNames[dMonYMatch.group(2)!.toLowerCase()];
+      if (mon != null) {
+        var year = int.parse(dMonYMatch.group(3)!);
+        if (dMonYMatch.group(3)!.length == 2) {
+          year = year < 50 ? 2000 + year : 1900 + year;
         }
-        return '$yearStr-$month-$day';
+        return _validatedIso(
+          year,
+          int.parse(mon),
+          int.parse(dMonYMatch.group(1)!),
+        );
+      }
+    }
+
+    // MMM d, yyyy or MMM d yyyy (e.g. Dec 19, 2026)
+    final monDYMatch =
+        RegExp(r'^([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(\d{2,4})$').firstMatch(str);
+    if (monDYMatch != null) {
+      final mon = _monthNames[monDYMatch.group(1)!.toLowerCase()];
+      if (mon != null) {
+        var year = int.parse(monDYMatch.group(3)!);
+        if (monDYMatch.group(3)!.length == 2) {
+          year = year < 50 ? 2000 + year : 1900 + year;
+        }
+        return _validatedIso(
+          year,
+          int.parse(mon),
+          int.parse(monDYMatch.group(2)!),
+        );
       }
     }
 
@@ -368,7 +426,11 @@ class StatementParserService {
       {BankFormat? forceFormat}) {
     if (csvContent.trim().isEmpty) return [];
 
-    final normalized = _normalizeUnquotedNumbers(csvContent);
+    final cleaned = csvContent
+        .replaceFirst('\uFEFF', '')
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n');
+    final normalized = _normalizeUnquotedNumbers(cleaned);
     final rows = const CsvToListConverter(eol: '\n', shouldParseNumbers: false)
         .convert(normalized);
     if (rows.isEmpty) return [];

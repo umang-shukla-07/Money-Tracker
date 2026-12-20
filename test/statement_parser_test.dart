@@ -50,13 +50,25 @@ void main() {
       expect(IndianDateParser.parseToIso('05/Nov/2024'), equals('2024-11-05'));
     });
 
+    test(
+        'parses UPI statement month-first and spaced formats (PhonePe, GPay, Navi)',
+        () {
+      expect(IndianDateParser.parseToIso('Dec 19, 2026'), equals('2026-12-19'));
+      expect(IndianDateParser.parseToIso('01 Jun, 2026'), equals('2026-06-01'));
+      expect(IndianDateParser.parseToIso('16 Nov 2026'), equals('2026-11-16'));
+      expect(IndianDateParser.parseToIso('2 Aug 2026'), equals('2026-08-02'));
+    });
+
     test('preserves existing ISO YYYY-MM-DD format', () {
       expect(IndianDateParser.parseToIso('2024-10-01'), equals('2024-10-01'));
     });
 
-    test('returns null for invalid date formats', () {
+    test('returns null for invalid or impossible calendar dates', () {
       expect(IndianDateParser.parseToIso(''), isNull);
       expect(IndianDateParser.parseToIso('invalid-date'), isNull);
+      expect(IndianDateParser.parseToIso('31/02/2026'), isNull);
+      expect(IndianDateParser.parseToIso('29/02/2025'), isNull);
+      expect(IndianDateParser.parseToIso('29/02/2024'), equals('2024-02-29'));
       expect(IndianDateParser.parseToIso(null), isNull);
     });
   });
