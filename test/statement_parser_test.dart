@@ -23,11 +23,15 @@ void main() {
       expect(IndianNumberParser.parseToPaise('-1,250.75'), equals(-125075));
     });
 
-    test('returns null for empty, dashes, and invalid inputs', () {
+    test('returns null for empty, dashes, non-finite, and invalid inputs', () {
       expect(IndianNumberParser.parseToPaise(''), isNull);
       expect(IndianNumberParser.parseToPaise('-'), isNull);
       expect(IndianNumberParser.parseToPaise('—'), isNull);
       expect(IndianNumberParser.parseToPaise('N/A'), isNull);
+      expect(IndianNumberParser.parseToPaise('NaN'), isNull);
+      expect(IndianNumberParser.parseToPaise('Infinity'), isNull);
+      expect(IndianNumberParser.parseToPaise('1e309'), isNull);
+      expect(IndianNumberParser.parseToPaise('999999999999999'), isNull);
       expect(IndianNumberParser.parseToPaise(null), isNull);
     });
   });

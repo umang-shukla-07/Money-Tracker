@@ -121,9 +121,12 @@ class IndianNumberParser {
     if (str.isEmpty) return null;
 
     final doubleVal = double.tryParse(str);
-    if (doubleVal == null) return null;
+    if (doubleVal == null || !doubleVal.isFinite || doubleVal.abs() > 1e12) {
+      return null;
+    }
 
     final paise = (doubleVal * 100.0).round();
+    if (!paise.isFinite) return null;
     return isNegative ? -paise : paise;
   }
 }

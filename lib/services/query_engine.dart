@@ -102,10 +102,11 @@ class QueryEngine {
         q.contains('groww')) {
       final sipTxns = transactions
           .where((t) =>
-              t.categoryName == 'Investments & SIP' ||
-              t.cleanMerchantName.toLowerCase().contains('zerodha') ||
-              t.cleanMerchantName.toLowerCase().contains('sip') ||
-              t.cleanMerchantName.toLowerCase().contains('mutual fund'))
+              t.isDebit &&
+              (t.categoryName == 'Investments & SIP' ||
+                  t.cleanMerchantName.toLowerCase().contains('zerodha') ||
+                  t.cleanMerchantName.toLowerCase().contains('sip') ||
+                  t.cleanMerchantName.toLowerCase().contains('mutual fund')))
           .toList();
 
       if (sipTxns.isEmpty) {
@@ -130,11 +131,12 @@ class QueryEngine {
         q.contains('airtel')) {
       final billTxns = transactions
           .where((t) =>
-              t.categoryName == 'Bills & Utilities' ||
-              t.cleanMerchantName.toLowerCase().contains('bescom') ||
-              t.cleanMerchantName.toLowerCase().contains('electricity') ||
-              t.cleanMerchantName.toLowerCase().contains('billdesk') ||
-              t.cleanMerchantName.toLowerCase().contains('airtel'))
+              t.isDebit &&
+              (t.categoryName == 'Bills & Utilities' ||
+                  t.cleanMerchantName.toLowerCase().contains('bescom') ||
+                  t.cleanMerchantName.toLowerCase().contains('electricity') ||
+                  t.cleanMerchantName.toLowerCase().contains('billdesk') ||
+                  t.cleanMerchantName.toLowerCase().contains('airtel')))
           .toList();
 
       if (billTxns.isEmpty) {
@@ -185,7 +187,8 @@ class QueryEngine {
               .fold<int>(0, (sum, t) => sum + t.amount) /
           100.0;
       final net = income - expense;
-      final rate = income > 0 ? (net / income) * 100.0 : 0.0;
+      final rate =
+          income > 0 ? (net / income) * 100.0 : (expense > 0 ? -100.0 : 0.0);
 
       return QueryResult(
         answer:

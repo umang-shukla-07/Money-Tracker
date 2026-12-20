@@ -116,6 +116,14 @@ void main() {
       expect(res.answer, contains('1,86,087.50'));
     });
 
+    test('Reports -100.0% savings rate when expense exists with zero income',
+        () {
+      final expenseOnly = sampleTxns.where((t) => t.isDebit).toList();
+      final res =
+          QueryEngine.executeQuery('What is my net savings?', expenseOnly);
+      expect(res.answer, contains('-100.0%'));
+    });
+
     test('Handles unknown query gracefully', () {
       final res = QueryEngine.executeQuery(
           'How much did I spend on jet skis?', sampleTxns);
