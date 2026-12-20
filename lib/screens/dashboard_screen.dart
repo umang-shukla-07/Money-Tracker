@@ -55,15 +55,22 @@ class DashboardScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 10),
-            const Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('LedgerLens',
-                    style:
-                        TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-                Text('Personal Edition',
-                    style: TextStyle(fontSize: 10, color: AppTheme.textFaint)),
-              ],
+            const Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('LedgerLens',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                  Text('Personal Edition',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          TextStyle(fontSize: 10, color: AppTheme.textFaint)),
+                ],
+              ),
             ),
           ],
         ),
@@ -111,32 +118,41 @@ class DashboardScreen extends StatelessWidget {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
-                          'TOTAL NET FLOW',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: 0.6,
-                            color: AppTheme.textMuted,
+                        const Expanded(
+                          child: Text(
+                            'TOTAL NET FLOW',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: 0.6,
+                              color: AppTheme.textMuted,
+                            ),
                           ),
                         ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: AppTheme.primary.withOpacity(0.12),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                                color: AppTheme.primary.withOpacity(0.3)),
-                          ),
-                          child: Text(
-                            '${finance.savingsRate >= 0 ? '+' : ''}${finance.savingsRate.toStringAsFixed(1)}% Saved',
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                              color: finance.savingsRate >= 0
-                                  ? AppTheme.primary
-                                  : AppTheme.expense,
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: AppTheme.primary.withOpacity(0.12),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                  color: AppTheme.primary.withOpacity(0.3)),
+                            ),
+                            child: Text(
+                              '${finance.savingsRate >= 0 ? '+' : ''}${finance.savingsRate.toStringAsFixed(1)}% Saved',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                color: finance.savingsRate >= 0
+                                    ? AppTheme.primary
+                                    : AppTheme.expense,
+                              ),
                             ),
                           ),
                         ),
@@ -262,13 +278,17 @@ class DashboardScreen extends StatelessWidget {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
-                          'SPENDING BY CATEGORY',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: 0.6,
-                            color: AppTheme.textMuted,
+                        const Expanded(
+                          child: Text(
+                            'SPENDING BY CATEGORY',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: 0.6,
+                              color: AppTheme.textMuted,
+                            ),
                           ),
                         ),
                         InkWell(
@@ -304,18 +324,27 @@ class DashboardScreen extends StatelessWidget {
                                 mainAxisAlignment:
                                     MainAxisAlignment.spaceBetween,
                                 children: [
-                                  Text(
-                                    entry.key,
-                                    style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w500),
+                                  Expanded(
+                                    child: Text(
+                                      entry.key,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w500),
+                                    ),
                                   ),
-                                  Text(
-                                    '${inrFormat.format(entry.value)} (${(percentage * 100).toStringAsFixed(0)}%)',
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      fontFamily: 'monospace',
-                                      color: AppTheme.textMuted,
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      '${inrFormat.format(entry.value)} (${(percentage * 100).toStringAsFixed(0)}%)',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontFamily: 'monospace',
+                                        color: AppTheme.textMuted,
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -351,13 +380,17 @@ class DashboardScreen extends StatelessWidget {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
-                          'RECENT TRANSACTIONS',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: 0.6,
-                            color: AppTheme.textMuted,
+                        const Expanded(
+                          child: Text(
+                            'RECENT TRANSACTIONS',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: 0.6,
+                              color: AppTheme.textMuted,
+                            ),
                           ),
                         ),
                         InkWell(
@@ -476,6 +509,8 @@ class _QuickActionButton extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(
                     label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                         fontSize: 11, fontWeight: FontWeight.w600),
                   ),
