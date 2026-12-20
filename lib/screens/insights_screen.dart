@@ -63,7 +63,7 @@ class InsightsScreen extends StatelessWidget {
                     )
                   else
                     SizedBox(
-                      height: 120,
+                      height: 92 + MediaQuery.textScalerOf(context).scale(32),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: weekBuckets.map((bucket) {
@@ -99,13 +99,17 @@ class InsightsScreen extends StatelessWidget {
                       Icon(Icons.auto_awesome,
                           size: 16, color: AppTheme.primary),
                       SizedBox(width: 8),
-                      Text(
-                        'FINANCIAL INSIGHTS',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.6,
-                          color: AppTheme.textMuted,
+                      Expanded(
+                        child: Text(
+                          'FINANCIAL INSIGHTS',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 0.6,
+                            color: AppTheme.textMuted,
+                          ),
                         ),
                       ),
                     ],
@@ -155,7 +159,15 @@ class InsightsScreen extends StatelessWidget {
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(e.key, style: const TextStyle(fontSize: 12)),
+                            Expanded(
+                              child: Text(
+                                e.key,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
                             Text(
                               inrFormat.format(e.value),
                               style: const TextStyle(
@@ -340,8 +352,11 @@ class _WeekBar extends StatelessWidget {
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
-                final availableBarHeight = (constraints.maxHeight - 20)
-                    .clamp(12.0, constraints.maxHeight);
+                final amountReserve =
+                    MediaQuery.textScalerOf(context).scale(14) + 6;
+                final availableBarHeight =
+                    (constraints.maxHeight - amountReserve)
+                        .clamp(4.0, constraints.maxHeight);
                 final barHeight = heightRatio > 0
                     ? (availableBarHeight * heightRatio.clamp(0.06, 1.0))
                         .clamp(4.0, availableBarHeight)
