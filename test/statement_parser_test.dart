@@ -84,6 +84,23 @@ void main() {
       expect(MerchantExtractor.extractCleanMerchant(raw), equals('Zomato Ltd'));
     });
 
+    test(
+        'extracts clean merchant & RRN from wrapped SBI WDL/DEP TFR UPI strings',
+        () {
+      const raw = 'WDL TFR UPI/DR/558101708326/Demo Shop\n/YESB/paytm-123/Subs';
+      expect(MerchantExtractor.extractCleanMerchant(raw), equals('Demo Shop'));
+      expect(BankReferenceExtractor.extract(rawDescription: raw),
+          equals('558101708326'));
+      expect(
+        MerchantExtractor.extractCleanMerchant('Paid to Demo Cafe'),
+        equals('Demo Cafe'),
+      );
+      expect(
+        MerchantExtractor.extractCleanMerchant('Money sent to Demo Friend'),
+        equals('Demo Friend'),
+      );
+    });
+
     test('extracts clean merchant from POS card swipe narrations', () {
       final raw = 'POS 421456XXXXXX1234 STARBUCKS BANGALORE IN';
       expect(MerchantExtractor.extractCleanMerchant(raw),
@@ -183,6 +200,20 @@ void main() {
           rawDescription: 'POS STARBUCKS BLR',
         ),
         isNull,
+      );
+      expect(
+        BankReferenceExtractor.extract(
+          explicitColumnRef: '',
+          rawDescription: 'UPI Transaction ID: 109933577673',
+        ),
+        equals('109933577673'),
+      );
+      expect(
+        BankReferenceExtractor.extract(
+          explicitColumnRef: '',
+          rawDescription: 'UPI txn ID: 668643283450',
+        ),
+        equals('668643283450'),
       );
 
       final fpRefA = DeduplicationService.generateFingerprint(

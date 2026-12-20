@@ -51,21 +51,36 @@ class BankReferenceExtractor {
       return explicitColumnRef!.trim().toUpperCase();
     }
 
-    final upper = rawDescription.toUpperCase();
+    final collapsed =
+        rawDescription.replaceAll(RegExp(r'\s+'), ' ').trim().toUpperCase();
+    final unwrapped = rawDescription
+        .replaceAll(RegExp(r'\s*[\r\n]+\s*'), '')
+        .trim()
+        .toUpperCase();
 
-    // UPI RRN: UPI/428381928391/... or UPI/CR/429102918291/...
-    final upiMatch =
-        RegExp(r'UPI/(?:(?:CR|DR|P2A|P2M)/)?(\d{10,18})\b').firstMatch(upper);
-    if (upiMatch != null && _isValidRef(upiMatch.group(1))) {
-      return upiMatch.group(1);
-    }
+    for (final candidate in [unwrapped, collapsed]) {
+      // UPI RRN: UPI/428381928391/... or UPI/CR/429102918291/...
+      final upiMatch = RegExp(r'UPI/(?:(?:CR|DR|P2A|P2M)/)?(\d{10,18})\b')
+          .firstMatch(candidate);
+      if (upiMatch != null && _isValidRef(upiMatch.group(1))) {
+        return upiMatch.group(1);
+      }
 
-    // IMPS / NEFT / RTGS reference token containing digits
-    final railMatch = RegExp(
-            r'(?:IMPS|NEFT|RTGS)[/-](?:(?:CR|DR|P2A|P2M|IN|OUT)[/-])?([A-Z0-9]{6,22})')
-        .firstMatch(upper);
-    if (railMatch != null && _isValidRef(railMatch.group(1))) {
-      return railMatch.group(1);
+      // GPay / Navi / Paytm / PhonePe labeled UPI IDs / UTR
+      final labeledUpi = RegExp(
+              r'(?:UPI\s*TRANSACTION\s*ID|UPI\s*TXN\s*ID|UPI\s*REF\s*NO\.?|UTR)\s*:?\s*(\d{10,18})\b')
+          .firstMatch(candidate);
+      if (labeledUpi != null && _isValidRef(labeledUpi.group(1))) {
+        return labeledUpi.group(1);
+      }
+
+      // IMPS / NEFT / RTGS reference token containing digits
+      final railMatch = RegExp(
+              r'(?:IMPS|NEFT|RTGS)[/-](?:(?:CR|DR|P2A|P2M|IN|OUT)[/-])?([A-Z0-9]{6,22})')
+          .firstMatch(candidate);
+      if (railMatch != null && _isValidRef(railMatch.group(1))) {
+        return railMatch.group(1);
+      }
     }
 
     return null;
@@ -244,11 +259,14 @@ class MerchantExtractor {
   /// Extracts a human-readable clean merchant name from raw Indian bank narrations.
   static String extractCleanMerchant(String rawNarration) {
     if (rawNarration.trim().isEmpty) return 'Unknown Merchant';
-    final raw = rawNarration.trim();
+    final raw = rawNarration.replaceAll(RegExp(r'\s+'), ' ').trim();
 
-    // 1. UPI: UPI/<ref>/<Merchant>/<vpa>/<note> or UPI/CR/<ref>/<Merchant>/<bank>/<note>
-    if (raw.toUpperCase().startsWith('UPI')) {
-      final parts = raw.split('/');
+    // 1. UPI anywhere (including SBI "WDL TFR UPI/DR/..." / "DEP TFR UPI/CR/..." and wrapped slashes)
+    final upiIdx = raw.toUpperCase().indexOf('UPI/');
+    if (upiIdx != -1) {
+      final upiSegment =
+          raw.substring(upiIdx).replaceAll(RegExp(r'\s*/\s*'), '/');
+      final parts = upiSegment.split('/');
       if (parts.length >= 4) {
         if (parts[1].toUpperCase() == 'CR' || parts[1].toUpperCase() == 'DR') {
           if (parts.length >= 5 && parts[3].trim().isNotEmpty) {
@@ -258,6 +276,16 @@ class MerchantExtractor {
           return _titleCase(parts[2].trim());
         }
       }
+    }
+
+    // 1b. UPI App descriptions ("Paid to X", "Received from X", "Money sent to X", "Recharge of X", "Cashback Received from X")
+    final appPhrase = RegExp(
+            r'^(?:Cashback\s+Received\s+from|Money\s+sent\s+to|Received\s+from|Paid\s+to|Recharge\s+of)\s+(.+)$',
+            caseSensitive: false)
+        .firstMatch(raw);
+    if (appPhrase != null) {
+      final extracted = appPhrase.group(1)!.trim();
+      if (extracted.isNotEmpty) return _titleCase(extracted);
     }
 
     // 2. POS: POS 421456XXXXXX1234 STARBUCKS BANGALORE IN
