@@ -393,7 +393,34 @@ class DeduplicationService {
 }
 
 class StatementParserService {
-  /// Detects the bank format from CSV header rows.
+  static const List<String> _dateHeaderHints = [
+    'transaction_date',
+    'transaction date',
+    'txn_date',
+    'txn date',
+    'tran date',
+    'value date',
+    'date',
+  ];
+
+  static const List<String> _moneyOrDetailHeaderHints = [
+    'transaction details',
+    'transaction remarks',
+    'narration',
+    'description',
+    'particulars',
+    'details',
+    'withdrawal',
+    'deposit',
+    'debit',
+    'credit',
+    'amount',
+    'spent',
+    'received',
+    'balance',
+  ];
+
+  /// Detects the bank format from CSV/table header rows.
   static BankFormat detectFormat(List<String> headers) {
     final lowerHeaders = headers.map((h) => h.trim().toLowerCase()).toList();
 
@@ -402,9 +429,17 @@ class StatementParserService {
             .any((h) => h.contains('withdrawal') || h.contains('deposit'))) {
       return BankFormat.hdfc;
     }
-    if (lowerHeaders
-            .any((h) => h.contains('txn date') || h.contains('value date')) &&
-        lowerHeaders.any((h) => h.contains('debit') || h.contains('credit'))) {
+
+    final hasSeparateDebitCol = lowerHeaders.any((h) =>
+        h == 'debit' || h.startsWith('debit ') || h.startsWith('debit('));
+    final hasSeparateCreditCol = lowerHeaders.any((h) =>
+        h == 'credit' || h.startsWith('credit ') || h.startsWith('credit('));
+    if (lowerHeaders.any((h) =>
+            h == 'date' ||
+            h.contains('txn date') ||
+            h.contains('value date')) &&
+        hasSeparateDebitCol &&
+        hasSeparateCreditCol) {
       return BankFormat.sbi;
     }
     if (lowerHeaders.any((h) => h.contains('transaction remarks')) &&
@@ -435,28 +470,28 @@ class StatementParserService {
         .convert(normalized);
     if (rows.isEmpty) return [];
 
-    // Find header row (the first row with at least 3 non-empty string cells)
-    int headerIndex = -1;
-    List<String> headers = [];
+    final stringRows =
+        rows.map((r) => r.map((c) => c.toString().trim()).toList()).toList();
+    return parseRows(stringRows, forceFormat: forceFormat);
+  }
 
-    for (int i = 0; i < rows.length; i++) {
-      final row = rows[i].map((c) => c.toString().trim()).toList();
-      final nonEmpty = row.where((c) => c.isNotEmpty).length;
-      if (nonEmpty >= 3) {
-        headerIndex = i;
-        headers = row;
-        break;
-      }
-    }
+  /// Parses tabular rows (shared by CSV and Excel importers).
+  static List<TransactionModel> parseRows(
+    List<List<String>> rows, {
+    BankFormat? forceFormat,
+  }) {
+    if (rows.isEmpty) return [];
 
-    if (headerIndex == -1 || headers.isEmpty) return [];
+    final headerIndex = _findHeaderRowIndex(rows);
+    if (headerIndex == -1) return [];
+    final headers = rows[headerIndex];
 
     final format = forceFormat ?? detectFormat(headers);
     final transactions = <TransactionModel>[];
     final occurrenceCounter = <String, int>{};
 
     for (int r = headerIndex + 1; r < rows.length; r++) {
-      final row = rows[r].map((c) => c.toString().trim()).toList();
+      final row = rows[r];
       if (row.length < 3 || row.every((c) => c.isEmpty)) continue;
 
       final txn = _parseRow(row, headers, format, occurrenceCounter);
@@ -466,6 +501,48 @@ class StatementParserService {
     }
 
     return transactions;
+  }
+
+  static int _findHeaderRowIndex(List<List<String>> rows) {
+    int bestIndex = -1;
+    int bestScore = 0;
+
+    final scanLimit = rows.length < 60 ? rows.length : 60;
+    for (int i = 0; i < scanLimit; i++) {
+      final row = rows[i];
+      final nonEmpty = row.where((c) => c.isNotEmpty).toList();
+      if (nonEmpty.length < 3) continue;
+
+      final lowerCells = nonEmpty.map((c) => c.toLowerCase()).toList();
+      final hasDate = lowerCells.any(
+        (c) => _dateHeaderHints.any((h) => c == h || c.contains(h)),
+      );
+      if (!hasDate) continue;
+
+      int score = 0;
+      for (final cell in lowerCells) {
+        if (_dateHeaderHints.any((h) => cell == h || cell.contains(h))) {
+          score += 2;
+        }
+        if (_moneyOrDetailHeaderHints
+            .any((h) => cell == h || cell.contains(h))) {
+          score += 2;
+        }
+      }
+
+      if (score >= 4 && score > bestScore) {
+        bestScore = score;
+        bestIndex = i;
+      }
+    }
+
+    if (bestIndex != -1) return bestIndex;
+
+    // Legacy fallback: first row with >= 3 non-empty cells
+    for (int i = 0; i < rows.length; i++) {
+      if (rows[i].where((c) => c.isNotEmpty).length >= 3) return i;
+    }
+    return -1;
   }
 
   static TransactionModel? _parseRow(
@@ -480,10 +557,11 @@ class StatementParserService {
     int? debitPaise;
     int? creditPaise;
     int? balancePaise;
+    int? singleAmountPaise;
+    String? txnType;
 
     switch (format) {
       case BankFormat.hdfc:
-        // Date,Narration,Chq./Ref.No.,Value Dt,Withdrawal Amt.,Deposit Amt.,Closing Balance
         rawDate = _getCell(row, headers, ['date', 'txn date']);
         rawDesc = _getCell(row, headers, ['narration', 'description']) ?? '';
         rawRef = _getCell(
@@ -497,11 +575,17 @@ class StatementParserService {
         break;
 
       case BankFormat.sbi:
-        // Txn Date,Value Date,Description,Ref No./Cheque No.,Debit,Credit,Balance
         rawDate = _getCell(row, headers, ['txn date', 'date']);
-        rawDesc = _getCell(row, headers, ['description', 'narration']) ?? '';
-        rawRef = _getCell(row, headers,
-            ['ref no./cheque no.', 'ref no./cheque no', 'ref no', 'cheque no']);
+        rawDesc =
+            _getCell(row, headers, ['description', 'details', 'narration']) ??
+                '';
+        rawRef = _getCell(row, headers, [
+          'ref no./cheque no.',
+          'ref no/cheque no',
+          'ref no./cheque no',
+          'ref no',
+          'cheque no',
+        ]);
         debitPaise =
             IndianNumberParser.parseToPaise(_getCell(row, headers, ['debit']));
         creditPaise =
@@ -511,7 +595,6 @@ class StatementParserService {
         break;
 
       case BankFormat.icici:
-        // Transaction Date,Transaction Remarks,Withdrawal Amount (INR ),Deposit Amount (INR ),Balance (INR )
         rawDate = _getCell(row, headers, ['transaction date', 'date']);
         rawDesc = _getCell(row, headers,
                 ['transaction remarks', 'remarks', 'description']) ??
@@ -527,7 +610,6 @@ class StatementParserService {
         break;
 
       case BankFormat.axis:
-        // Tran Date,Particulars,Debit,Credit,Balance
         rawDate = _getCell(row, headers, ['tran date', 'date']);
         rawDesc = _getCell(
                 row, headers, ['particulars', 'narration', 'description']) ??
@@ -546,22 +628,69 @@ class StatementParserService {
         rawDate = _getCell(
             row, headers, ['transaction_date', 'txn_date', 'date', 'txn date']);
         rawDesc = _getCell(row, headers, [
+              'transaction details',
               'details',
               'description',
               'narration',
               'particulars',
-              'remarks'
+              'remarks',
             ]) ??
             '';
-        rawRef = _getCell(row, headers,
-            ['bank_reference', 'ref_no', 'reference', 'utr', 'rrn', 'ref']);
+        rawRef = _getCell(row, headers, [
+          'bank_reference',
+          'upi ref no',
+          'utr',
+          'rrn',
+          'ref_no',
+          'ref no',
+          'reference',
+          'transaction id',
+          'ref',
+        ]);
         debitPaise = IndianNumberParser.parseToPaise(_getCell(
-            row, headers, ['spent', 'debit', 'withdrawal', 'outflow']));
+            row, headers, ['spent', 'withdrawal', 'outflow', 'debit']));
         creditPaise = IndianNumberParser.parseToPaise(_getCell(
-            row, headers, ['received', 'credit', 'deposit', 'inflow']));
+            row, headers, ['received', 'deposit', 'inflow', 'credit']));
+        // Avoid matching "Credit/debit instrument" metadata column as numeric amount
+        final hasAmountCol = headers.any((h) =>
+            h.toLowerCase().trim() == 'amount' ||
+            h.toLowerCase().trim() == 'txn amount');
+        if (hasAmountCol || (debitPaise == null && creditPaise == null)) {
+          singleAmountPaise = IndianNumberParser.parseToPaise(
+            _getCell(row, headers, ['amount', 'txn amount']),
+          );
+          txnType = _getCell(
+            row,
+            headers,
+            ['transaction type', 'txn type', 'dr/cr', 'type'],
+          );
+        }
         balancePaise = IndianNumberParser.parseToPaise(_getCell(
             row, headers, ['account_balance', 'closing balance', 'balance']));
         break;
+    }
+
+    if (creditPaise == null &&
+        debitPaise == null &&
+        singleAmountPaise != null &&
+        singleAmountPaise != 0) {
+      final normType = (txnType ?? '').trim().toUpperCase();
+      if (normType == 'CREDIT' || normType == 'CR') {
+        creditPaise = singleAmountPaise.abs();
+      } else if (normType == 'DEBIT' || normType == 'DR') {
+        debitPaise = singleAmountPaise.abs();
+      } else if (singleAmountPaise < 0) {
+        debitPaise = singleAmountPaise.abs();
+      } else {
+        final lowerDesc = rawDesc.toLowerCase();
+        if (lowerDesc.startsWith('received') ||
+            lowerDesc.startsWith('cashback') ||
+            lowerDesc.startsWith('refund')) {
+          creditPaise = singleAmountPaise.abs();
+        } else {
+          debitPaise = singleAmountPaise.abs();
+        }
+      }
     }
 
     final isoDate = IndianDateParser.parseToIso(rawDate);
@@ -625,14 +754,23 @@ class StatementParserService {
 
   static String? _getCell(
       List<String> row, List<String> headers, List<String> potentialMatches) {
-    for (int col = 0; col < headers.length; col++) {
-      final headerName = headers[col].toLowerCase().trim();
-      for (final match in potentialMatches) {
-        if (headerName.contains(match.toLowerCase())) {
-          if (col < row.length) {
-            final val = row[col].trim();
-            if (val.isNotEmpty) return val;
-          }
+    for (final match in potentialMatches) {
+      final needle = match.toLowerCase();
+      for (int col = 0; col < headers.length; col++) {
+        final headerName = headers[col].toLowerCase().trim();
+        if (headerName == needle && col < row.length) {
+          final val = row[col].trim();
+          if (val.isNotEmpty) return val;
+        }
+      }
+    }
+    for (final match in potentialMatches) {
+      final needle = match.toLowerCase();
+      for (int col = 0; col < headers.length; col++) {
+        final headerName = headers[col].toLowerCase().trim();
+        if (headerName.contains(needle) && col < row.length) {
+          final val = row[col].trim();
+          if (val.isNotEmpty) return val;
         }
       }
     }

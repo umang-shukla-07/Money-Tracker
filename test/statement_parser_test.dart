@@ -322,5 +322,64 @@ void main() {
       expect(txns[1].direction, equals('credit'));
       expect(txns[1].categoryName, equals('Salary & Income'));
     });
+
+    test(
+        'Skips multi-column metadata rows and parses PhonePe/Paytm single-Amount statements',
+        () {
+      const phonePeCsv = 'Account Holder,Jane Doe,Currency,INR\r\n'
+          'Duration,01 Dec 2026 - 20 Dec 2026\r\n'
+          '\r\n'
+          'Date,Time,Transaction Details,Transaction ID,UTR,Transaction Type,Credit/debit instrument,Amount\r\n'
+          '"Dec 19, 2026","07:42 pm","Received from Demo Sender","T2612190001","635308975927","CREDIT","Credited to XX0001","35"\r\n'
+          '"Dec 18, 2026","06:42 pm","Paid to Demo Cafe","T2612180002","952966484318","DEBIT","Paid by XX0001","230.50"\r\n';
+
+      final txns = StatementParserService.parseCsv(phonePeCsv);
+      expect(txns.length, equals(2));
+      expect(txns[0].date, equals('2026-12-19'));
+      expect(txns[0].direction, equals('credit'));
+      expect(txns[0].amount, equals(3500));
+      expect(txns[0].bankReference, equals('635308975927'));
+
+      expect(txns[1].date, equals('2026-12-18'));
+      expect(txns[1].direction, equals('debit'));
+      expect(txns[1].amount, equals(23050));
+      expect(txns[1].bankReference, equals('952966484318'));
+
+      final signedPaytmRows = [
+        ['Summary', 'Period', 'INR'],
+        [
+          'Date',
+          'Time',
+          'Transaction Details',
+          'Your Account',
+          'Amount',
+          'UPI Ref No.'
+        ],
+        [
+          '30/03/2026',
+          '18:30:20',
+          'Cashback Received from Demo',
+          'SBI - 01',
+          '+5.00',
+          '170695060896'
+        ],
+        [
+          '30/03/2026',
+          '18:03:57',
+          'Money sent to Demo Friend',
+          'SBI - 01',
+          '-18.00',
+          '608994130171'
+        ],
+      ];
+      final paytmTxns = StatementParserService.parseRows(signedPaytmRows);
+      expect(paytmTxns.length, equals(2));
+      expect(paytmTxns[0].direction, equals('credit'));
+      expect(paytmTxns[0].amount, equals(500));
+      expect(paytmTxns[0].bankReference, equals('170695060896'));
+      expect(paytmTxns[1].direction, equals('debit'));
+      expect(paytmTxns[1].amount, equals(1800));
+      expect(paytmTxns[1].bankReference, equals('608994130171'));
+    });
   });
 }
