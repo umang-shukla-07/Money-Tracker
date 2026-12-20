@@ -6,6 +6,11 @@ import 'package:ledgerlens/screens/ask_screen.dart';
 import 'package:ledgerlens/screens/dashboard_screen.dart';
 import 'package:ledgerlens/screens/insights_screen.dart';
 import 'package:ledgerlens/screens/main_shell.dart';
+import 'package:ledgerlens/screens/people_screen.dart';
+import 'package:ledgerlens/screens/review_screen.dart';
+import 'package:ledgerlens/screens/upload_screen.dart';
+import 'package:ledgerlens/theme/app_theme.dart';
+import 'package:ledgerlens/widgets/quick_add_sheet.dart';
 import 'package:provider/provider.dart';
 
 class _FakeUiFinanceProvider extends FinanceProvider {
@@ -213,4 +218,98 @@ void main() {
 
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      'All screens render with zero RenderFlex overflow at 2.0x font scale and tablet portrait/landscape',
+      (tester) async {
+    final longTxn = TransactionModel(
+      id: 'tx-long-1',
+      date: '2026-12-19',
+      amount: 2500000,
+      direction: 'debit',
+      rawDescription: 'ACH ZERODHA BROKING MUTUAL FUND SIP 12345',
+      cleanMerchantName: 'Very Long Merchant Name Example Pvt Ltd India',
+      categoryName: 'Investments & SIP',
+      confidence: 0.55,
+      reviewStatus: 'needs_review',
+      hash: 'h-long-1',
+    );
+    final prov = _OverflowAuditFinanceProvider([longTxn]);
+
+    for (final cfg in [
+      const (Size(360, 780), 2.0),
+      const (Size(893, 533), 1.3),
+      const (Size(533, 893), 2.0),
+    ]) {
+      tester.view.physicalSize = cfg.$1;
+      tester.view.devicePixelRatio = 1.0;
+
+      for (final screen in <Widget>[
+        const MainShell(),
+        const UploadScreen(),
+        const PeopleScreen(),
+        const ReviewScreen(),
+        const Scaffold(body: QuickAddSheet()),
+      ]) {
+        await tester.pumpWidget(
+          ChangeNotifierProvider<FinanceProvider>.value(
+            value: prov,
+            child: MediaQuery(
+              data: MediaQueryData(
+                size: cfg.$1,
+                textScaler: TextScaler.linear(cfg.$2),
+              ),
+              child: MaterialApp(theme: AppTheme.darkTheme, home: screen),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: '${cfg.$1} -> ${screen.runtimeType}',
+        );
+      }
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<FinanceProvider>.value(
+          value: prov,
+          child: MediaQuery(
+            data: MediaQueryData(
+              size: cfg.$1,
+              textScaler: TextScaler.linear(cfg.$2),
+            ),
+            child:
+                MaterialApp(theme: AppTheme.darkTheme, home: const MainShell()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final tab in ['Txns', 'Insights', 'Ask', 'Settings', 'Dash']) {
+        await tester.tap(
+          find.descendant(
+            of: find.byType(BottomNavigationBar),
+            matching: find.text(tab),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(tester.takeException(), isNull, reason: '${cfg.$1} tab -> $tab');
+      }
+    }
+    tester.view.reset();
+  });
+}
+
+class _OverflowAuditFinanceProvider extends _FakeUiFinanceProvider {
+  _OverflowAuditFinanceProvider(List<TransactionModel> txns)
+      : super(txns: txns);
+
+  @override
+  List<TransactionModel> get transactions => allTransactions;
+
+  @override
+  List<TransactionModel> get reviewQueue => allTransactions;
+
+  @override
+  int get pendingReviewCount => allTransactions.length;
 }

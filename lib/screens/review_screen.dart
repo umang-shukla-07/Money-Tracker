@@ -82,54 +82,61 @@ class ReviewScreen extends StatelessWidget {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 6, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: AppTheme.warning.withOpacity(0.15),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  '$confidencePct% Confidence',
-                                  style: const TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.bold,
-                                    color: AppTheme.warning,
-                                  ),
-                                ),
-                              ),
-                              if (item.source == TransactionSources.sms) ...[
-                                const SizedBox(width: 6),
+                          Expanded(
+                            child: Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              children: [
                                 Container(
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 6, vertical: 2),
                                   decoration: BoxDecoration(
-                                    color: AppTheme.primary.withOpacity(0.15),
+                                    color: AppTheme.warning.withOpacity(0.15),
                                     borderRadius: BorderRadius.circular(6),
                                   ),
-                                  child: const Text(
-                                    'From SMS',
-                                    style: TextStyle(
+                                  child: Text(
+                                    '$confidencePct% Confidence',
+                                    style: const TextStyle(
                                       fontSize: 10,
                                       fontWeight: FontWeight.bold,
-                                      color: AppTheme.primary,
+                                      color: AppTheme.warning,
                                     ),
                                   ),
                                 ),
+                                if (item.source == TransactionSources.sms)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.primary.withOpacity(0.15),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: const Text(
+                                      'From SMS',
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.bold,
+                                        color: AppTheme.primary,
+                                      ),
+                                    ),
+                                  ),
                               ],
-                            ],
+                            ),
                           ),
-                          Text(
-                            item.formattedAmount,
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontFamily: 'monospace',
-                              fontWeight: FontWeight.bold,
-                              color: item.isCredit
-                                  ? AppTheme.income
-                                  : AppTheme.expense,
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              item.formattedAmount,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontFamily: 'monospace',
+                                fontWeight: FontWeight.bold,
+                                color: item.isCredit
+                                    ? AppTheme.income
+                                    : AppTheme.expense,
+                              ),
                             ),
                           ),
                         ],
@@ -147,7 +154,10 @@ class ReviewScreen extends StatelessWidget {
                             fontSize: 11, color: AppTheme.textFaint),
                       ),
                       const SizedBox(height: 12),
-                      Row(
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 6,
+                        runSpacing: 4,
                         children: [
                           const Text('Assigned: ',
                               style: TextStyle(

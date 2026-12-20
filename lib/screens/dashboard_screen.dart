@@ -55,7 +55,7 @@ class DashboardScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 10),
-            const Flexible(
+            const Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -77,6 +77,7 @@ class DashboardScreen extends StatelessWidget {
         actions: [
           Container(
             margin: const EdgeInsets.only(right: 16),
+            constraints: const BoxConstraints(maxWidth: 150),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
               color: AppTheme.surfaceSubtle,
@@ -90,6 +91,8 @@ class DashboardScreen extends StatelessWidget {
               finance.isSignedIn
                   ? (finance.currentUserEmail?.split('@').first ?? 'Cloud Sync')
                   : 'Local Profile',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 11,
                 fontFamily: 'monospace',

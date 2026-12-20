@@ -489,15 +489,19 @@ class _UploadScreenState extends State<UploadScreen> {
             child: const Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                const Row(
                   children: [
                     Icon(Icons.shield_outlined,
                         size: 16, color: AppTheme.primary),
                     SizedBox(width: 8),
-                    Text(
-                      '100% Local Privacy Guarantee',
-                      style:
-                          TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                    Expanded(
+                      child: Text(
+                        '100% Local Privacy Guarantee',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.bold),
+                      ),
                     ),
                   ],
                 ),
@@ -524,17 +528,18 @@ class _UploadScreenState extends State<UploadScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 4,
                   children: [
                     const Icon(Icons.science_outlined,
                         size: 16, color: AppTheme.warning),
-                    const SizedBox(width: 8),
                     const Text(
                       'Demo Mode',
                       style:
                           TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                     ),
-                    const SizedBox(width: 8),
                     Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 6, vertical: 2),

@@ -103,7 +103,13 @@ class _AskScreenState extends State<AskScreen> {
       appBar: AppBar(
         title: Row(
           children: [
-            const Text('Ask Your Money'),
+            const Flexible(
+              child: Text(
+                'Ask Your Money',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
             const SizedBox(width: 8),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),

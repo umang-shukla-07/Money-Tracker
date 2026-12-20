@@ -264,15 +264,19 @@ class TransactionsScreen extends StatelessWidget {
                                 ),
                               ),
                               const SizedBox(width: 8),
-                              Text(
-                                t.formattedAmount,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontFamily: 'monospace',
-                                  fontWeight: FontWeight.bold,
-                                  color: t.isCredit
-                                      ? AppTheme.income
-                                      : AppTheme.expense,
+                              Flexible(
+                                child: Text(
+                                  t.formattedAmount,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontFamily: 'monospace',
+                                    fontWeight: FontWeight.bold,
+                                    color: t.isCredit
+                                        ? AppTheme.income
+                                        : AppTheme.expense,
+                                  ),
                                 ),
                               ),
                             ],

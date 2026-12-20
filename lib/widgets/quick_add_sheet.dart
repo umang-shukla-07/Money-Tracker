@@ -127,9 +127,13 @@ class _QuickAddSheetState extends State<QuickAddSheet> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text(
-                  'Quick-Add Entry',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                const Expanded(
+                  child: Text(
+                    'Quick-Add Entry',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
                 ),
                 TextButton.icon(
                   onPressed: _pickDate,
@@ -144,7 +148,13 @@ class _QuickAddSheetState extends State<QuickAddSheet> {
               children: [
                 Expanded(
                   child: ChoiceChip(
-                    label: const Center(child: Text('Expense (Cash/UPI)')),
+                    label: const Center(
+                      child: Text(
+                        'Expense (Cash/UPI)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                     selected: _direction == 'debit',
                     selectedColor: AppTheme.expense.withOpacity(0.22),
                     onSelected: (_) {
@@ -162,7 +172,13 @@ class _QuickAddSheetState extends State<QuickAddSheet> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: ChoiceChip(
-                    label: const Center(child: Text('Income / Credit')),
+                    label: const Center(
+                      child: Text(
+                        'Income / Credit',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                     selected: _direction == 'credit',
                     selectedColor: AppTheme.income.withOpacity(0.22),
                     onSelected: (_) {
@@ -220,6 +236,7 @@ class _QuickAddSheetState extends State<QuickAddSheet> {
             const SizedBox(height: 12),
             DropdownButtonFormField<CategoryModel>(
               value: _selectedCategory,
+              isExpanded: true,
               dropdownColor: AppTheme.surface,
               decoration: InputDecoration(
                 labelText: 'Category',
@@ -237,7 +254,14 @@ class _QuickAddSheetState extends State<QuickAddSheet> {
                     children: [
                       Icon(cat.icon, size: 16, color: cat.color),
                       const SizedBox(width: 8),
-                      Text(cat.name, style: const TextStyle(fontSize: 13)),
+                      Expanded(
+                        child: Text(
+                          cat.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                      ),
                     ],
                   ),
                 );

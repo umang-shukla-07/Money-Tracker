@@ -822,20 +822,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.cloud_sync_outlined,
-                            color: _hasSupabaseConfig
-                                ? AppTheme.primary
-                                : AppTheme.textMuted,
-                            size: 20,
-                          ),
-                          const SizedBox(width: 8),
-                          const Text('Supabase Backend',
-                              style: TextStyle(
-                                  fontSize: 13, fontWeight: FontWeight.w600)),
-                        ],
+                      Expanded(
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.cloud_sync_outlined,
+                              color: _hasSupabaseConfig
+                                  ? AppTheme.primary
+                                  : AppTheme.textMuted,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 8),
+                            const Flexible(
+                              child: Text(
+                                'Supabase Backend',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontSize: 13, fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                       TextButton.icon(
                         style: TextButton.styleFrom(
