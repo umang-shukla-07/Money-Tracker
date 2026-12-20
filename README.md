@@ -6,6 +6,22 @@ Runs entirely on your Android smartphone with a local SQLite database (`sqflite`
 
 ---
 
+## 📥 Download & Install APK (Android)
+
+Anyone can install **LedgerLens v1.0.0** directly on an Android phone (Android 6.0+ / API 23+) from this repository:
+
+- **Repo file:** [`releases/LedgerLens-v1.0.0.apk`](releases/LedgerLens-v1.0.0.apk)
+- **Direct download link:** [Download LedgerLens-v1.0.0.apk](https://github.com/umang-shukla-07/Money-Tracker/raw/main/releases/LedgerLens-v1.0.0.apk)
+
+### Install steps on phone
+1. Open the direct download link above on your Android phone and download `LedgerLens-v1.0.0.apk`.
+2. Tap the downloaded file and allow **Install unknown apps** for your browser/file manager if prompted.
+3. Open **LedgerLens** and start importing CSV/TXT bank statements, scanning bank SMS alerts, tracking shared expenses in **People**, or adding cash entries with **`+`**.
+
+*(Note: This release APK is currently built with default debug signing so anyone can sideload immediately. When you generate a personal release `.jks` keystore below, export a `.llbak` backup first if upgrading from this build.)*
+
+---
+
 ## ⚡ Quickstart
 
 ### Prerequisites
@@ -74,7 +90,7 @@ LedgerLens includes an optional, **local-first, multi-user sync engine** designe
 
 ## 📲 Daily Input: Quick-Add & Android SMS Alerts (Phase 4)
 
-- **Quick-Add (`+`):** Tap the floating **`+`** button on Dashboard, Transactions, or Review tabs to log manual/cash expenses or income with live category auto-suggestions.
+- **Quick-Add (`+`):** Tap the floating **`+`** button on the **Dash** or **Txns** tab to log manual/cash expenses or income with live category auto-suggestions.
 - **On-Device Bank SMS Ingestion (Android):** Tap **Settings → Bank SMS Alerts → Scan SMS**. LedgerLens requests runtime `READ_SMS`, parses HDFC, SBI, ICICI, and Axis debit/credit alerts locally on-device (ignoring OTPs/promos/declined alerts), tags them **`From SMS`**, deduplicates against imported bank statements on `(amount, date, merchant)`, and routes low-confidence entries to the **Review Queue**.
 
 ---
@@ -134,10 +150,11 @@ Then run `flutter build apk --release`.
 
 ## 📱 App Features & Screens
 
-1. **Dashboard (`lib/screens/dashboard_screen.dart`)**: Net cashflow, Income, Expenses, Savings Rate, category breakdown, and recent transactions.
+1. **Dashboard (`lib/screens/dashboard_screen.dart`)**: Net cashflow, Income, Expenses, Savings Rate, Quick Actions (**Upload**, **People**, **Review**, **Ask AI**), category breakdown, and recent transactions.
 2. **Transactions (`lib/screens/transactions_screen.dart`)**: Real-time search, amount/income filters, category editing, deletion, and **`From SMS` / `Manual`** badges.
-3. **Review Queue (`lib/screens/review_screen.dart`)**: Quarantined low-confidence & potential duplicate transactions with 1-tap Confirm or Recategorize.
-4. **Insights (`lib/screens/insights_screen.dart`)**: Weekly Outflow trend bar chart and financial insights.
-5. **Ask Your Money (`lib/screens/ask_screen.dart`)**: Gemini AI natural-language queries with local rules-only fallback.
-6. **Import Statement (`lib/screens/upload_screen.dart`)**: On-device CSV/TXT import for **HDFC, SBI, ICICI, Axis, Kotak, Generic** plus explicit **Demo Mode**.
-7. **Settings (`lib/screens/settings_screen.dart`)**: Supabase sync, Encrypted Backup Export/Restore, On-Device Bank SMS Scanner, Biometric Lock, `FLAG_SECURE`, Gemini key management, and Data Wipe controls.
+3. **People & Shared (`lib/screens/people_screen.dart`)**: Track money lent/borrowed per person, create expense groups, split bills equally or by custom shares, record settlements, and view history.
+4. **Review Queue (`lib/screens/review_screen.dart`)**: Quarantined low-confidence & potential duplicate transactions with 1-tap Confirm or Recategorize.
+5. **Insights (`lib/screens/insights_screen.dart`)**: Weekly Outflow trend bar chart and financial insights.
+6. **Ask Your Money (`lib/screens/ask_screen.dart`)**: Gemini AI natural-language queries with local rules-only fallback.
+7. **Import Statement (`lib/screens/upload_screen.dart`)**: On-device CSV/TXT import for **HDFC, SBI, ICICI, Axis, Kotak, Generic** plus explicit **Demo Mode**.
+8. **Settings (`lib/screens/settings_screen.dart`)**: Supabase sync, Encrypted Backup Export/Restore, On-Device Bank SMS Scanner, Biometric Lock, `FLAG_SECURE`, Gemini key management, and Data Wipe controls.
