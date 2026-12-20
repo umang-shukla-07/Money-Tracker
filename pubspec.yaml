@@ -24,6 +24,10 @@ dependencies:
   supabase_flutter: ^2.15.4
   cryptography: ^2.9.0
   share_plus: ^10.1.4
+  syncfusion_flutter_pdf: ^29.1.38
+  archive: ^4.7.1
+  xml: ^6.5.0
+  pointycastle: ^3.9.1
 
 dev_dependencies:
   flutter_test:

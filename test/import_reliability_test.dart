@@ -174,7 +174,9 @@ void main() {
         ),
       );
 
-      expect(find.text('Supported: CSV, TXT bank statements'), findsOneWidget);
+      expect(
+          find.text('Supported: CSV, TXT, Excel (.xlsx/.xls), PDF statements'),
+          findsOneWidget);
       expect(find.text('Demo Mode'), findsOneWidget);
       expect(find.text('Load Demo Mode Transactions'), findsOneWidget);
 

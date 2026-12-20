@@ -1,9 +1,10 @@
-import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/finance_provider.dart';
+import '../services/ooxml_decryptor.dart';
 import '../services/statement_parser.dart';
 import '../theme/app_theme.dart';
 
@@ -15,12 +16,13 @@ class UploadScreen extends StatefulWidget {
 }
 
 class _UploadScreenState extends State<UploadScreen> {
-  String _selectedBank = 'HDFC';
+  String _selectedBank = 'Auto';
   bool _isProcessing = false;
   String? _statusMessage;
   bool _isError = false;
 
   final List<String> _banks = [
+    'Auto',
     'HDFC',
     'SBI',
     'ICICI',
@@ -35,8 +37,10 @@ class _UploadScreenState extends State<UploadScreen> {
 02/10/24,ACH Dr-ZERODHA BROKING-MUTUAL FUND SIP 12345,ACH892182,02/10/24,25000.00,,260400.50
 03/10/24,UPI/428381928391/Swiggy/swiggy@icici/Order 92831,428381928391,03/10/24,642.50,,259758.00''';
 
-  BankFormat _getBankFormat(String bank) {
+  BankFormat? _getBankFormat(String bank) {
     switch (bank.toUpperCase()) {
+      case 'AUTO':
+        return null;
       case 'HDFC':
         return BankFormat.hdfc;
       case 'SBI':
@@ -50,22 +54,105 @@ class _UploadScreenState extends State<UploadScreen> {
     }
   }
 
-  Future<String> _readPickedFile(PlatformFile picked) async {
+  Future<(Uint8List bytes, String ext)> _readPickedFileBytes(
+      PlatformFile picked) async {
     final ext = (picked.extension ?? '').toLowerCase();
-    if (ext.isNotEmpty && ext != 'csv' && ext != 'txt') {
+    const supported = {'csv', 'txt', 'xlsx', 'xls', 'pdf'};
+    if (ext.isNotEmpty && !supported.contains(ext)) {
       throw FormatException(
-        'Unsupported file type ".$ext". Only CSV and TXT bank statements are supported.',
+        'Unsupported file type ".$ext". Supported formats: CSV, TXT, XLSX, XLS, PDF.',
       );
     }
 
-    if (picked.path != null && picked.path!.isNotEmpty) {
-      return File(picked.path!).readAsString();
+    if (picked.bytes != null && picked.bytes!.isNotEmpty) {
+      return (picked.bytes!, ext);
     }
-    if (picked.bytes != null) {
-      return utf8.decode(picked.bytes!);
+    if (picked.path != null && picked.path!.isNotEmpty) {
+      final bytes = await File(picked.path!).readAsBytes();
+      return (bytes, ext);
     }
     throw const FileSystemException(
         'Unable to read the selected file from device storage.');
+  }
+
+  Future<String?> _promptForPassword({String? errorHint}) async {
+    final ctrl = TextEditingController();
+    bool obscure = true;
+    final password = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: AppTheme.surface,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Row(
+            children: [
+              Icon(Icons.lock_outline, color: AppTheme.primary, size: 20),
+              SizedBox(width: 8),
+              Text('Statement Password',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                errorHint ??
+                    'This statement file is encrypted. Enter its password to unlock and import locally on your device.',
+                style: TextStyle(
+                  fontSize: 12,
+                  color:
+                      errorHint != null ? AppTheme.expense : AppTheme.textMuted,
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: ctrl,
+                obscureText: obscure,
+                autofocus: true,
+                decoration: InputDecoration(
+                  labelText: 'Password',
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    icon: Icon(
+                        obscure ? Icons.visibility_off : Icons.visibility,
+                        size: 18),
+                    onPressed: () => setDialogState(() => obscure = !obscure),
+                  ),
+                ),
+                onSubmitted: (v) {
+                  if (v.trim().isNotEmpty) Navigator.pop(ctx, v.trim());
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, null),
+              child: const Text('Cancel',
+                  style: TextStyle(color: AppTheme.textMuted)),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.primary,
+                foregroundColor: Colors.black,
+              ),
+              onPressed: () {
+                final v = ctrl.text.trim();
+                if (v.isNotEmpty) Navigator.pop(ctx, v);
+              },
+              child: const Text('Unlock & Import',
+                  style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      ),
+    );
+    ctrl.dispose();
+    return password;
   }
 
   Future<void> _handleFilePick() async {
@@ -78,7 +165,7 @@ class _UploadScreenState extends State<UploadScreen> {
     try {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['csv', 'txt'],
+        allowedExtensions: ['csv', 'txt', 'xlsx', 'xls', 'pdf'],
         withData: true,
       );
 
@@ -93,14 +180,53 @@ class _UploadScreenState extends State<UploadScreen> {
         return;
       }
 
-      final content = await _readPickedFile(result.files.single);
+      final (bytes, ext) = await _readPickedFileBytes(result.files.single);
       if (!mounted) return;
 
       final finance = context.read<FinanceProvider>();
-      final stats = await finance.importStatement(
-        content,
-        format: _getBankFormat(_selectedBank),
-      );
+      final format = _getBankFormat(_selectedBank);
+      String? password;
+      String? wrongHint;
+      Map<String, int>? stats;
+
+      while (true) {
+        try {
+          stats = await finance.importStatementBytes(
+            bytes: bytes,
+            extension: ext,
+            format: format,
+            password: password,
+          );
+          break;
+        } on StatementPasswordRequiredException {
+          if (!mounted) return;
+          password = await _promptForPassword();
+          if (password == null) {
+            if (mounted) {
+              setState(() {
+                _isError = false;
+                _statusMessage =
+                    'Password entry canceled. No transactions were imported.';
+              });
+            }
+            return;
+          }
+        } on StatementWrongPasswordException catch (e) {
+          if (!mounted) return;
+          wrongHint = e.message;
+          password = await _promptForPassword(errorHint: wrongHint);
+          if (password == null) {
+            if (mounted) {
+              setState(() {
+                _isError = false;
+                _statusMessage =
+                    'Password entry canceled. No transactions were imported.';
+              });
+            }
+            return;
+          }
+        }
+      }
 
       if (!mounted) return;
       final total = stats['total'] ?? 0;
@@ -301,7 +427,7 @@ class _UploadScreenState extends State<UploadScreen> {
                   ),
                   const SizedBox(height: 4),
                   const Text(
-                    'Supported: CSV, TXT bank statements',
+                    'Supported: CSV, TXT, Excel (.xlsx/.xls), PDF statements',
                     style: TextStyle(fontSize: 11, color: AppTheme.textFaint),
                   ),
                   const SizedBox(height: 16),

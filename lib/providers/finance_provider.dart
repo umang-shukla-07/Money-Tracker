@@ -9,6 +9,7 @@ import '../services/people_ledger_service.dart';
 import '../services/query_engine.dart';
 import '../services/security_service.dart';
 import '../services/sms_ingestion_service.dart';
+import '../services/statement_file_reader.dart';
 import '../services/statement_parser.dart';
 import '../services/sync_service.dart';
 
@@ -736,7 +737,33 @@ class FinanceProvider extends ChangeNotifier {
         'No valid transactions found in this file. Please verify the CSV/TXT structure and selected bank format.',
       );
     }
+    return _commitParsedImport(parsed);
+  }
 
+  /// Parses raw statement bytes (CSV, TXT, XLSX/XLS, PDF — including password-protected
+  /// PDFs and Agile OOXML Excel files) and inserts deduplicated rows atomically.
+  Future<Map<String, int>> importStatementBytes({
+    required Uint8List bytes,
+    required String extension,
+    BankFormat? format,
+    String? password,
+  }) async {
+    final parsed = await StatementFileReader.parseBytes(
+      bytes: bytes,
+      extension: extension,
+      forceFormat: format,
+      password: password,
+    );
+    if (parsed.isEmpty) {
+      throw const FormatException(
+        'No valid transactions found in this file. Please verify the statement format or bank selection.',
+      );
+    }
+    return _commitParsedImport(parsed);
+  }
+
+  Future<Map<String, int>> _commitParsedImport(
+      List<TransactionModel> parsed) async {
     final stats = await DatabaseService.instance.insertTransactionsBatch(
       parsed,
       userId: _currentUserId,
