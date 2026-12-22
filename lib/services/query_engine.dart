@@ -1,5 +1,6 @@
 import 'package:intl/intl.dart';
 import '../models/transaction_model.dart';
+import 'people_ledger_service.dart';
 
 class QueryResult {
   final String answer;
@@ -29,12 +30,15 @@ class QueryEngine {
     }
 
     final q = query.toLowerCase().trim();
+    final activeTxns = transactions
+        .where((t) => !t.deleted && t.paymentStatus != PaymentStatuses.failed)
+        .toList();
 
     // 1. Salary Queries
     if (q.contains('salary') || q.contains('payroll')) {
-      final salaryTxns = transactions
+      final salaryTxns = activeTxns
           .where((t) =>
-              t.isCredit &&
+              t.countsAsPersonalIncome &&
               !t.cleanMerchantName.toLowerCase().contains('refund') &&
               !t.rawDescription.toLowerCase().contains('refund') &&
               (t.categoryName.toLowerCase().contains('salary') ||
@@ -65,9 +69,9 @@ class QueryEngine {
         q.contains('coffee') ||
         q.contains('swiggy') ||
         q.contains('starbucks')) {
-      final diningTxns = transactions
+      final diningTxns = activeTxns
           .where((t) =>
-              t.isDebit &&
+              t.countsAsPersonalExpense &&
               (t.categoryName == 'Food & Dining' ||
                   t.cleanMerchantName.toLowerCase().contains('swiggy') ||
                   t.cleanMerchantName.toLowerCase().contains('zomato') ||
@@ -100,9 +104,9 @@ class QueryEngine {
         q.contains('zerodha') ||
         q.contains('mutual fund') ||
         q.contains('groww')) {
-      final sipTxns = transactions
+      final sipTxns = activeTxns
           .where((t) =>
-              t.isDebit &&
+              t.countsAsPersonalExpense &&
               (t.categoryName == 'Investments & SIP' ||
                   t.cleanMerchantName.toLowerCase().contains('zerodha') ||
                   t.cleanMerchantName.toLowerCase().contains('sip') ||
@@ -129,9 +133,9 @@ class QueryEngine {
         q.contains('bill') ||
         q.contains('utility') ||
         q.contains('airtel')) {
-      final billTxns = transactions
+      final billTxns = activeTxns
           .where((t) =>
-              t.isDebit &&
+              t.countsAsPersonalExpense &&
               (t.categoryName == 'Bills & Utilities' ||
                   t.cleanMerchantName.toLowerCase().contains('bescom') ||
                   t.cleanMerchantName.toLowerCase().contains('electricity') ||
@@ -154,7 +158,7 @@ class QueryEngine {
 
     // 5. UPI Queries
     if (q.contains('upi')) {
-      final upiTxns = transactions
+      final upiTxns = activeTxns
           .where((t) =>
               t.rawDescription.toUpperCase().contains('UPI') ||
               t.cleanMerchantName.toUpperCase().contains('UPI'))
@@ -173,22 +177,18 @@ class QueryEngine {
       );
     }
 
-    // 6. Total Savings / Cashflow Queries
+    // 6. Total Savings / Cashflow Queries (respects Blueprint §4.8 purpose separation)
     if (q.contains('saving') ||
         q.contains('cashflow') ||
         q.contains('balance') ||
         q.contains('net')) {
-      final income = transactions
-              .where((t) => t.isCredit)
-              .fold<int>(0, (sum, t) => sum + t.amount) /
-          100.0;
-      final expense = transactions
-              .where((t) => t.isDebit)
-              .fold<int>(0, (sum, t) => sum + t.amount) /
-          100.0;
-      final net = income - expense;
-      final rate =
-          income > 0 ? (net / income) * 100.0 : (expense > 0 ? -100.0 : 0.0);
+      final summary = PeopleLedgerService.computePersonalAccounting(
+        transactions: transactions,
+      );
+      final income = summary.personalIncomeRupees;
+      final expense = summary.personalExpenseRupees;
+      final net = summary.netPersonalSavingsRupees;
+      final rate = summary.savingsRatePercent;
 
       return QueryResult(
         answer:

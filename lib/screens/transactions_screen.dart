@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../models/category_model.dart';
+import '../models/people_models.dart';
 import '../models/transaction_model.dart';
 import '../providers/finance_provider.dart';
 import '../theme/app_theme.dart';
@@ -140,6 +142,48 @@ class TransactionsScreen extends StatelessWidget {
                     ),
                   ),
                 ),
+                const SizedBox(width: 8),
+                PopupMenuButton<String>(
+                  color: AppTheme.surface,
+                  onSelected: finance.setPurposeFilter,
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'all', child: Text('All Purposes')),
+                    PopupMenuItem(value: 'ordinary', child: Text('Ordinary')),
+                    PopupMenuItem(value: 'loan', child: Text('Loan')),
+                    PopupMenuItem(value: 'repayment', child: Text('Repayment')),
+                    PopupMenuItem(
+                        value: 'shared_expense', child: Text('Shared Expense')),
+                    PopupMenuItem(value: 'gift', child: Text('Gift')),
+                    PopupMenuItem(value: 'refund', child: Text('Refund')),
+                  ],
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: finance.selectedPurpose != 'all'
+                          ? AppTheme.primary
+                          : AppTheme.surface,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: finance.selectedPurpose != 'all'
+                            ? AppTheme.primary
+                            : AppTheme.border,
+                      ),
+                    ),
+                    child: Text(
+                      finance.selectedPurpose == 'all'
+                          ? 'Purpose ▾'
+                          : '${finance.selectedPurpose} ▾',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: finance.selectedPurpose != 'all'
+                            ? Colors.black
+                            : AppTheme.textMuted,
+                      ),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -207,7 +251,7 @@ class TransactionsScreen extends StatelessWidget {
                                       children: [
                                         Flexible(
                                           child: Text(
-                                            '${t.date} • ${t.categoryName}${t.syncEnabled ? '' : ' • Local-only'}',
+                                            '${t.date}${t.txTime != null ? ' ${t.txTime!.substring(0, 5)}' : ''} • ${t.categoryName}${t.syncEnabled ? '' : ' • Local-only'}',
                                             style: const TextStyle(
                                                 fontSize: 11,
                                                 color: AppTheme.textFaint),
@@ -215,6 +259,58 @@ class TransactionsScreen extends StatelessWidget {
                                             overflow: TextOverflow.ellipsis,
                                           ),
                                         ),
+                                        if (t.purpose !=
+                                            TransactionPurposes.ordinary) ...[
+                                          const SizedBox(width: 6),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 5, vertical: 1),
+                                            decoration: BoxDecoration(
+                                              color: AppTheme.primary
+                                                  .withOpacity(0.16),
+                                              borderRadius:
+                                                  BorderRadius.circular(4),
+                                            ),
+                                            child: Text(
+                                              t.purpose.toUpperCase(),
+                                              style: const TextStyle(
+                                                fontSize: 8.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: AppTheme.primary,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                        if (t.paymentStatus ==
+                                                PaymentStatuses.failed ||
+                                            t.paymentStatus ==
+                                                PaymentStatuses.pending) ...[
+                                          const SizedBox(width: 6),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 5, vertical: 1),
+                                            decoration: BoxDecoration(
+                                              color: (t.paymentStatus ==
+                                                          PaymentStatuses.failed
+                                                      ? AppTheme.expense
+                                                      : AppTheme.warning)
+                                                  .withOpacity(0.18),
+                                              borderRadius:
+                                                  BorderRadius.circular(4),
+                                            ),
+                                            child: Text(
+                                              t.paymentStatus.toUpperCase(),
+                                              style: TextStyle(
+                                                fontSize: 8.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: t.paymentStatus ==
+                                                        PaymentStatuses.failed
+                                                    ? AppTheme.expense
+                                                    : AppTheme.warning,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
                                         if (t.source ==
                                             TransactionSources.sms) ...[
                                           const SizedBox(width: 6),
@@ -293,14 +389,26 @@ class TransactionsScreen extends StatelessWidget {
 
   void _showTransactionOptions(BuildContext context, TransactionModel t) {
     final finance = context.read<FinanceProvider>();
+    final confirmedLinks = finance.transactionPersonLinks
+        .where((l) => l.transactionId == t.id && l.isConfirmed && !l.deleted)
+        .toList();
+    final linkedNames = confirmedLinks
+        .map((l) => finance.people
+            .where((p) => p.id == l.personId)
+            .map((p) => p.name)
+            .firstOrNull)
+        .whereType<String>()
+        .toList();
+
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       backgroundColor: AppTheme.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (ctx) {
-        return Padding(
+        return SingleChildScrollView(
           padding: const EdgeInsets.all(20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -329,10 +437,47 @@ class TransactionsScreen extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               Text(
-                '${t.date} • ${t.categoryName} • ${t.source == TransactionSources.sms ? 'From SMS' : (t.source == TransactionSources.manual ? 'Manual' : 'Statement')} • ${t.syncEnabled ? 'Cloud Synced' : 'Local-only'}',
+                '${t.date}${t.txTime != null ? ' ${t.txTime}' : ''} • ${t.categoryName} • ${t.source == TransactionSources.sms ? 'From SMS' : (t.source == TransactionSources.manual ? 'Manual' : 'Statement')} • ${t.syncEnabled ? 'Cloud Synced' : 'Local-only'}',
                 style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
               ),
-              const SizedBox(height: 12),
+              if (t.bankReference != null && t.bankReference!.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                InkWell(
+                  onTap: () {
+                    Clipboard.setData(ClipboardData(text: t.bankReference!));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                          content: Text('Bank reference copied to clipboard.')),
+                    );
+                  },
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.copy, size: 13, color: AppTheme.primary),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Ref: ${t.bankReference}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontFamily: 'monospace',
+                          color: AppTheme.primary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              if (linkedNames.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Linked person: ${linkedNames.join(', ')}',
+                  style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.income),
+                ),
+              ],
+              const SizedBox(height: 10),
               Text(
                 t.rawDescription,
                 style: const TextStyle(
@@ -340,7 +485,73 @@ class TransactionsScreen extends StatelessWidget {
                     fontFamily: 'monospace',
                     color: AppTheme.textFaint),
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 14),
+              const Text('FINANCIAL PURPOSE',
+                  style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.textMuted)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: TransactionPurposes.allowed.map((p) {
+                  final selected = t.purpose == p;
+                  return ChoiceChip(
+                    label: Text(p.replaceAll('_', ' ')),
+                    selected: selected,
+                    onSelected: (_) async {
+                      Navigator.pop(ctx);
+                      await finance.updateTransactionClassification(
+                        id: t.id,
+                        purpose: p,
+                      );
+                    },
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 12),
+              const Text('PAYMENT STATUS',
+                  style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.textMuted)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                children: PaymentStatuses.allowed.map((s) {
+                  final selected = t.paymentStatus == s;
+                  return ChoiceChip(
+                    label: Text(s),
+                    selected: selected,
+                    onSelected: (_) async {
+                      Navigator.pop(ctx);
+                      await finance.updateTransactionClassification(
+                        id: t.id,
+                        paymentStatus: s,
+                      );
+                    },
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppTheme.income,
+                    side: const BorderSide(color: AppTheme.income),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _showLinkPersonDialog(context, finance, t);
+                  },
+                  icon: const Icon(Icons.person_add_alt_1_outlined, size: 18),
+                  label: const Text('Link to Person / Debt'),
+                ),
+              ),
+              const SizedBox(height: 10),
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
@@ -381,6 +592,149 @@ class TransactionsScreen extends StatelessWidget {
               ),
             ],
           ),
+        );
+      },
+    );
+  }
+
+  void _showLinkPersonDialog(
+    BuildContext context,
+    FinanceProvider finance,
+    TransactionModel t,
+  ) {
+    final newNameCtrl = TextEditingController();
+    String? selectedPersonId =
+        finance.people.isNotEmpty ? finance.people.first.id : null;
+    String? selectedDebtId;
+
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            final openDebts = finance.personDebts
+                .where((d) =>
+                    !d.deleted &&
+                    !d.isSettled &&
+                    (selectedPersonId == null || d.personId == selectedPersonId))
+                .toList();
+
+            return AlertDialog(
+              backgroundColor: AppTheme.surface,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16)),
+              title: const Text('Link Transaction to Person',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (finance.people.isNotEmpty) ...[
+                      DropdownButtonFormField<String>(
+                        value: selectedPersonId,
+                        dropdownColor: AppTheme.surface,
+                        decoration: const InputDecoration(
+                          labelText: 'Select Existing Person',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: finance.people
+                            .map((p) => DropdownMenuItem(
+                                value: p.id, child: Text(p.name)))
+                            .toList(),
+                        onChanged: (v) => setDialogState(() {
+                          selectedPersonId = v;
+                          selectedDebtId = null;
+                        }),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    TextField(
+                      controller: newNameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Or Create New Person',
+                        hintText: 'e.g. Rahul Sharma',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    if (openDebts.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<String?>(
+                        value: selectedDebtId,
+                        dropdownColor: AppTheme.surface,
+                        decoration: const InputDecoration(
+                          labelText: 'Also link to obligation (optional)',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: [
+                          const DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text('None'),
+                          ),
+                          ...openDebts.map(
+                            (d) => DropdownMenuItem<String?>(
+                              value: d.id,
+                              child: Text(
+                                  '${d.isLent ? 'Lent' : 'Borrowed'} ${formatInrPaise(d.principalAmount)} (${d.date})'),
+                            ),
+                          ),
+                        ],
+                        onChanged: (v) =>
+                            setDialogState(() => selectedDebtId = v),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancel',
+                      style: TextStyle(color: AppTheme.textMuted)),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.primary,
+                    foregroundColor: Colors.black,
+                  ),
+                  onPressed: () async {
+                    PersonContact person;
+                    final newName = newNameCtrl.text.trim();
+                    if (newName.isNotEmpty) {
+                      person = await finance.findOrCreatePerson(newName);
+                    } else if (selectedPersonId != null) {
+                      person = finance.people
+                          .firstWhere((p) => p.id == selectedPersonId);
+                    } else {
+                      return;
+                    }
+                    if (ctx.mounted) Navigator.pop(ctx);
+                    await finance.linkTransactionToPerson(
+                      transactionId: t.id,
+                      personId: person.id,
+                      confirmed: true,
+                      matchBasis: 'manual_link',
+                    );
+                    if (selectedDebtId != null) {
+                      await finance.linkDebtToTransaction(
+                        debtId: selectedDebtId!,
+                        transactionId: t.id,
+                      );
+                    }
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                            content:
+                                Text('Transaction linked to ${person.name}.')),
+                      );
+                    }
+                  },
+                  child: const Text('Confirm Link',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ],
+            );
+          },
         );
       },
     );

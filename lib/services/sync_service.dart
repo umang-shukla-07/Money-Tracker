@@ -269,7 +269,7 @@ class SyncService {
 
   String? get currentUserEmail => _transport.currentUserEmail;
 
-  /// Validates outgoing Supabase transaction payloads so invalid review statuses
+  /// Validates outgoing Supabase transaction payloads so invalid statuses/purposes
   /// are safely rejected instead of failing the entire sync batch.
   static ({List<Map<String, dynamic>> valid, int rejectedCount})
       validateOutgoingPayloads(
@@ -279,7 +279,13 @@ class SyncService {
     int rejected = 0;
     for (final row in rows) {
       final status = row['review_status'] as String?;
-      if (ReviewStatuses.isValid(status)) {
+      final payStatus = row['payment_status'] as String?;
+      final purpose = row['purpose'] as String?;
+      final payValid =
+          payStatus == null || PaymentStatuses.isValid(payStatus);
+      final purposeValid =
+          purpose == null || TransactionPurposes.isValid(purpose);
+      if (ReviewStatuses.isValid(status) && payValid && purposeValid) {
         valid.add(row);
       } else {
         rejected++;
@@ -325,15 +331,27 @@ class SyncService {
       final lastSyncedAt =
           await _dbService.getLastSyncedAt(userId: activeUserId);
       final syncCycleStartTime = DateTime.now().toUtc().toIso8601String();
+      final transport = _transport;
 
-      // 1. PUSH PHASE: upload sync-eligible unsynced local rows (includes deleted=1 rows)
+      int pushed = 0;
+      int rejected = 0;
+
+      // 1A. PRE-TRANSACTION PUSH: push import_batches before transactions for FK safety
+      if (transport is MultiTableCloudSyncTransport) {
+        pushed += await _pushTableRows(
+          transport: transport,
+          table: 'import_batches',
+          userId: activeUserId,
+          lastSyncedAt: lastSyncedAt,
+        );
+      }
+
+      // 1B. PUSH PHASE: upload sync-eligible unsynced local rows (includes deleted=1 rows)
       final unsynced = await _dbService.getUnsyncedTransactions(
         userId: activeUserId,
         lastSyncedAt: lastSyncedAt,
       );
 
-      int pushed = 0;
-      int rejected = 0;
       if (unsynced.isNotEmpty) {
         final rawPayload = unsynced.map((t) => t.toSupabaseMap()).toList();
         final validated = validateOutgoingPayloads(rawPayload);
@@ -347,11 +365,25 @@ class SyncService {
             await _transport
                 .upsertTransactions(validated.valid.sublist(i, end));
           }
-          pushed = validated.valid.length;
+          pushed += validated.valid.length;
         }
       }
 
-      // 2. PULL PHASE: fetch remote changes since lastSyncedAt
+      // 2. PULL PHASE: fetch remote changes since lastSyncedAt (pull import_batches before transactions if available)
+      int pulled = 0;
+      if (transport is MultiTableCloudSyncTransport) {
+        final batchPulled = await _pullTableRows(
+          transport: transport,
+          table: 'import_batches',
+          userId: activeUserId,
+          lastSyncedAt: lastSyncedAt,
+        );
+        if (batchPulled == null) {
+          return SyncResult.offline('Sync aborted: account session changed.');
+        }
+        pulled += batchPulled;
+      }
+
       final remoteRows = await _transport.fetchTransactionsUpdatedAfter(
         userId: activeUserId,
         afterIso: lastSyncedAt,
@@ -363,7 +395,6 @@ class SyncService {
             'Sync aborted: user signed out or switched accounts.');
       }
 
-      int pulled = 0;
       for (final raw in remoteRows) {
         final remoteTxn = TransactionModel.fromMap(raw);
         if (remoteTxn.userId != activeUserId) {
@@ -393,7 +424,6 @@ class SyncService {
       }
 
       // Sync People & Shared Expenses tables in FK-safe dependency order when multi-table transport is active
-      final transport = _transport;
       if (transport is MultiTableCloudSyncTransport) {
         final auxCounts = await _syncAuxiliaryTables(
           transport: transport,
@@ -516,7 +546,10 @@ class SyncService {
   }
 
   static const List<String> _peopleTablesInPushOrder = [
+    'transaction_refund_links',
     'people',
+    'person_identifiers',
+    'transaction_person_links',
     'expense_groups',
     'group_members',
     'person_debts',
@@ -528,8 +561,16 @@ class SyncService {
   static Map<String, dynamic> _toSupabaseRow(
       String table, Map<String, dynamic> sqliteRow) {
     switch (table) {
+      case 'import_batches':
+        return ImportBatch.fromMap(sqliteRow).toSupabaseMap();
+      case 'transaction_refund_links':
+        return TransactionRefundLink.fromMap(sqliteRow).toSupabaseMap();
       case 'people':
         return PersonContact.fromMap(sqliteRow).toSupabaseMap();
+      case 'person_identifiers':
+        return PersonIdentifier.fromMap(sqliteRow).toSupabaseMap();
+      case 'transaction_person_links':
+        return TransactionPersonLink.fromMap(sqliteRow).toSupabaseMap();
       case 'expense_groups':
         return ExpenseGroup.fromMap(sqliteRow).toSupabaseMap();
       case 'group_members':
@@ -550,8 +591,16 @@ class SyncService {
   static Map<String, dynamic> _toSqliteRow(
       String table, Map<String, dynamic> remoteRow) {
     switch (table) {
+      case 'import_batches':
+        return ImportBatch.fromMap(remoteRow).toMap();
+      case 'transaction_refund_links':
+        return TransactionRefundLink.fromMap(remoteRow).toMap();
       case 'people':
         return PersonContact.fromMap(remoteRow).toMap();
+      case 'person_identifiers':
+        return PersonIdentifier.fromMap(remoteRow).toMap();
+      case 'transaction_person_links':
+        return TransactionPersonLink.fromMap(remoteRow).toMap();
       case 'expense_groups':
         return ExpenseGroup.fromMap(remoteRow).toMap();
       case 'group_members':
@@ -569,6 +618,60 @@ class SyncService {
     }
   }
 
+  Future<int> _pushTableRows({
+    required MultiTableCloudSyncTransport transport,
+    required String table,
+    required String userId,
+    required String lastSyncedAt,
+  }) async {
+    final unsynced = await _dbService.getUnsyncedRowsForTable(
+      table: table,
+      userId: userId,
+      lastSyncedAt: lastSyncedAt,
+    );
+    if (unsynced.isEmpty) return 0;
+    final payload = unsynced.map((r) => _toSupabaseRow(table, r)).toList();
+    await transport.upsertTableRows(table, payload);
+    return payload.length;
+  }
+
+  Future<int?> _pullTableRows({
+    required MultiTableCloudSyncTransport transport,
+    required String table,
+    required String userId,
+    required String lastSyncedAt,
+  }) async {
+    if (!transport.isReady || transport.currentUserId != userId) {
+      return null;
+    }
+    int pulled = 0;
+    final remoteRows = await transport.fetchTableRowsUpdatedAfter(
+      table: table,
+      userId: userId,
+      afterIso: lastSyncedAt,
+    );
+    for (final raw in remoteRows) {
+      if (raw['user_id'] != userId) continue;
+      final mapped = _toSqliteRow(table, raw);
+      final id = mapped['id'] as String;
+      final localRow = await _dbService.getRowById(table, id);
+      if (localRow == null) {
+        await _dbService.upsertMergedRowForTable(table, mapped);
+        pulled++;
+      } else if (localRow['user_id'] == userId) {
+        final localDt = DateTime.tryParse(localRow['updated_at'] as String? ?? '') ??
+            DateTime.fromMillisecondsSinceEpoch(0);
+        final remoteDt = DateTime.tryParse(mapped['updated_at'] as String? ?? '') ??
+            DateTime.fromMillisecondsSinceEpoch(0);
+        if (remoteDt.isAfter(localDt)) {
+          await _dbService.upsertMergedRowForTable(table, mapped);
+          pulled++;
+        }
+      }
+    }
+    return pulled;
+  }
+
   Future<({int pushed, int pulled})?> _syncAuxiliaryTables({
     required MultiTableCloudSyncTransport transport,
     required String userId,
@@ -577,51 +680,26 @@ class SyncService {
     int pushed = 0;
     int pulled = 0;
 
-    // 1. Push all People & Shared Expense tables in dependency order
+    // 1. Push all auxiliary tables in dependency order
     for (final tbl in _peopleTablesInPushOrder) {
-      final unsynced = await _dbService.getUnsyncedRowsForTable(
+      pushed += await _pushTableRows(
+        transport: transport,
         table: tbl,
         userId: userId,
         lastSyncedAt: lastSyncedAt,
       );
-      if (unsynced.isNotEmpty) {
-        final payload = unsynced.map((r) => _toSupabaseRow(tbl, r)).toList();
-        await transport.upsertTableRows(tbl, payload);
-        pushed += payload.length;
-      }
     }
 
-    // 2. Pull all People & Shared Expense tables in dependency order with LWW merge
+    // 2. Pull all auxiliary tables in dependency order with LWW merge
     for (final tbl in _peopleTablesInPushOrder) {
-      if (!transport.isReady || transport.currentUserId != userId) {
-        return null;
-      }
-      final remoteRows = await transport.fetchTableRowsUpdatedAfter(
+      final count = await _pullTableRows(
+        transport: transport,
         table: tbl,
         userId: userId,
-        afterIso: lastSyncedAt,
+        lastSyncedAt: lastSyncedAt,
       );
-      for (final raw in remoteRows) {
-        if (raw['user_id'] != userId) continue;
-        final mapped = _toSqliteRow(tbl, raw);
-        final id = mapped['id'] as String;
-        final localRow = await _dbService.getRowById(tbl, id);
-        if (localRow == null) {
-          await _dbService.upsertMergedRowForTable(tbl, mapped);
-          pulled++;
-        } else if (localRow['user_id'] == userId) {
-          final localDt =
-              DateTime.tryParse(localRow['updated_at'] as String? ?? '') ??
-                  DateTime.fromMillisecondsSinceEpoch(0);
-          final remoteDt =
-              DateTime.tryParse(mapped['updated_at'] as String? ?? '') ??
-                  DateTime.fromMillisecondsSinceEpoch(0);
-          if (remoteDt.isAfter(localDt)) {
-            await _dbService.upsertMergedRowForTable(tbl, mapped);
-            pulled++;
-          }
-        }
-      }
+      if (count == null) return null;
+      pulled += count;
     }
 
     return (pushed: pushed, pulled: pulled);
@@ -635,5 +713,11 @@ class SyncService {
       }
     }
     await _transport.deleteAllUserTransactions(userId: userId);
+    if (transport is MultiTableCloudSyncTransport) {
+      await transport.deleteAllUserRowsFromTable(
+        table: 'import_batches',
+        userId: userId,
+      );
+    }
   }
 }

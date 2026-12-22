@@ -77,6 +77,74 @@ class TransactionSources {
   }
 }
 
+/// Canonical settlement statuses preserved from bank/UPI sources (defaults to unknown).
+class PaymentStatuses {
+  static const String success = 'success';
+  static const String failed = 'failed';
+  static const String pending = 'pending';
+  static const String unknown = 'unknown';
+
+  static const Set<String> allowed = {success, failed, pending, unknown};
+
+  static bool isValid(String? status) =>
+      status != null && allowed.contains(status);
+
+  static String normalizeOrFallback(String? rawStatus) {
+    if (rawStatus == null) return unknown;
+    final cleaned = rawStatus.trim().toLowerCase();
+    if (allowed.contains(cleaned)) return cleaned;
+    switch (cleaned) {
+      case 'completed':
+      case 'settled':
+      case 'ok':
+      case 'cr':
+      case 'dr':
+        return success;
+      case 'fail':
+      case 'declined':
+      case 'rejected':
+      case 'reversed':
+        return failed;
+      case 'in_progress':
+      case 'processing':
+      case 'initiated':
+        return pending;
+      default:
+        return unknown;
+    }
+  }
+}
+
+/// Financial-purpose classification for a transaction (Blueprint §4.8).
+class TransactionPurposes {
+  static const String ordinary = 'ordinary';
+  static const String loan = 'loan';
+  static const String repayment = 'repayment';
+  static const String sharedExpense = 'shared_expense';
+  static const String gift = 'gift';
+  static const String refund = 'refund';
+
+  static const Set<String> allowed = {
+    ordinary,
+    loan,
+    repayment,
+    sharedExpense,
+    gift,
+    refund,
+  };
+
+  static bool isValid(String? purpose) =>
+      purpose != null && allowed.contains(purpose);
+
+  static String normalizeOrFallback(String? rawPurpose) {
+    if (rawPurpose == null) return ordinary;
+    final cleaned = rawPurpose.trim().toLowerCase();
+    if (allowed.contains(cleaned)) return cleaned;
+    if (cleaned == 'shared' || cleaned == 'group') return sharedExpense;
+    return ordinary;
+  }
+}
+
 class TransactionModel {
   final String id;
   final String? userId; // Scoped to Supabase Auth User ID
@@ -97,6 +165,10 @@ class TransactionModel {
   final int? balance;
   final String? bankFormat;
   final String source; // 'statement', 'manual', or 'sms'
+  final String? txTime; // Optional HH:mm:ss when available from statement/UPI
+  final String paymentStatus; // 'success', 'failed', 'pending', 'unknown'
+  final String purpose; // 'ordinary', 'loan', 'repayment', 'shared_expense', 'gift', 'refund'
+  final String? importBatchId;
   final String? notes;
   final String updatedAt; // ISO 8601 UTC timestamp for Last-Write-Wins
   final bool deleted; // Soft delete flag for sync propagation
@@ -121,12 +193,18 @@ class TransactionModel {
     this.balance,
     this.bankFormat,
     String source = TransactionSources.statement,
+    this.txTime,
+    String paymentStatus = PaymentStatuses.unknown,
+    String purpose = TransactionPurposes.ordinary,
+    this.importBatchId,
     this.notes,
     String? updatedAt,
     this.deleted = false,
     this.syncEnabled = true,
   })  : reviewStatus = ReviewStatuses.requireValid(reviewStatus),
         source = TransactionSources.normalizeOrFallback(source),
+        paymentStatus = PaymentStatuses.normalizeOrFallback(paymentStatus),
+        purpose = TransactionPurposes.normalizeOrFallback(purpose),
         fingerprint = (fingerprint != null && fingerprint.isNotEmpty)
             ? fingerprint
             : hash,
@@ -135,6 +213,22 @@ class TransactionModel {
   bool get isCredit => direction == 'credit';
   bool get isDebit => direction == 'debit';
   double get amountRupees => amount / 100.0;
+
+  /// Per Blueprint §4.8, loan borrowing, repayments received, refunds, and shared-expense
+  /// recoveries are not new personal income. Failed transactions also never count.
+  bool get countsAsPersonalIncome =>
+      isCredit &&
+      paymentStatus != PaymentStatuses.failed &&
+      (purpose == TransactionPurposes.ordinary ||
+          purpose == TransactionPurposes.gift);
+
+  /// Per Blueprint §4.8, loans given and debt repayments made are excluded from
+  /// personal spending; failed payments are also excluded.
+  bool get countsAsPersonalExpense =>
+      isDebit &&
+      paymentStatus != PaymentStatuses.failed &&
+      (purpose == TransactionPurposes.ordinary ||
+          purpose == TransactionPurposes.gift);
 
   String get formattedAmount {
     final formatter = NumberFormat.currency(
@@ -164,6 +258,10 @@ class TransactionModel {
       'balance': balance,
       'bank_format': bankFormat,
       'source': source,
+      'tx_time': txTime,
+      'payment_status': paymentStatus,
+      'purpose': purpose,
+      'import_batch_id': importBatchId,
       'notes': notes,
       'updated_at': updatedAt,
       'deleted': deleted ? 1 : 0,
@@ -190,6 +288,10 @@ class TransactionModel {
       'balance': balance,
       'bank_format': bankFormat,
       'source': source,
+      'tx_time': txTime,
+      'payment_status': paymentStatus,
+      'purpose': purpose,
+      'import_batch_id': importBatchId,
       'notes': notes,
       'updated_at': updatedAt,
       'deleted': deleted,
@@ -226,6 +328,12 @@ class TransactionModel {
       balance: (map['balance'] as num?)?.toInt(),
       bankFormat: map['bank_format'] as String?,
       source: TransactionSources.normalizeOrFallback(map['source'] as String?),
+      txTime: map['tx_time'] as String?,
+      paymentStatus: PaymentStatuses.normalizeOrFallback(
+          map['payment_status'] as String?),
+      purpose:
+          TransactionPurposes.normalizeOrFallback(map['purpose'] as String?),
+      importBatchId: map['import_batch_id'] as String?,
       notes: map['notes'] as String?,
       updatedAt: normalizedUpdated,
       deleted: map['deleted'] == 1 || map['deleted'] == true,
@@ -246,6 +354,10 @@ class TransactionModel {
     bool? syncEnabled,
     String? notes,
     String? source,
+    String? txTime,
+    String? paymentStatus,
+    String? purpose,
+    String? importBatchId,
     String? bankReference,
     String? fingerprint,
   }) {
@@ -267,6 +379,10 @@ class TransactionModel {
       balance: balance,
       bankFormat: bankFormat,
       source: source ?? this.source,
+      txTime: txTime ?? this.txTime,
+      paymentStatus: paymentStatus ?? this.paymentStatus,
+      purpose: purpose ?? this.purpose,
+      importBatchId: importBatchId ?? this.importBatchId,
       notes: notes ?? this.notes,
       updatedAt: updatedAt ?? DateTime.now().toUtc().toIso8601String(),
       deleted: deleted ?? this.deleted,

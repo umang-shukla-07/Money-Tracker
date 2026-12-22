@@ -225,6 +225,39 @@ class DashboardScreen extends StatelessWidget {
 
             const SizedBox(height: 16),
 
+            if (finance.activeReminders.isNotEmpty ||
+                finance.reconciliationSuggestions.isNotEmpty ||
+                finance.refundMatchSuggestions.isNotEmpty) ...[
+              Card(
+                child: ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.notifications_active_outlined,
+                      color: AppTheme.warning, size: 20),
+                  title: Text(
+                    [
+                      if (finance.activeReminders.isNotEmpty)
+                        '${finance.activeReminders.length} repayment reminder(s)',
+                      if (finance.reconciliationSuggestions.isNotEmpty)
+                        '${finance.reconciliationSuggestions.length} settlement match(es)',
+                      if (finance.refundMatchSuggestions.isNotEmpty)
+                        '${finance.refundMatchSuggestions.length} refund match(es)',
+                    ].join(' • '),
+                    style: const TextStyle(
+                        fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: const Text(
+                    'Tap to review and confirm in People & Shared',
+                    style: TextStyle(fontSize: 10.5, color: AppTheme.textFaint),
+                  ),
+                  trailing: const Icon(Icons.chevron_right, size: 18),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const PeopleScreen()),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+
             // 2. Quick Action Buttons
             Row(
               children: [

@@ -20,8 +20,12 @@ class _InMemoryMultiTableTransport implements MultiTableCloudSyncTransport {
   String? currentUserEmail;
 
   final Map<String, List<Map<String, dynamic>>> tables = {
+    'import_batches': [],
     'transactions': [],
+    'transaction_refund_links': [],
     'people': [],
+    'person_identifiers': [],
+    'transaction_person_links': [],
     'expense_groups': [],
     'group_members': [],
     'person_debts': [],

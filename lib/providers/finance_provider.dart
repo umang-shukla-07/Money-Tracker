@@ -6,7 +6,9 @@ import '../services/categorizer.dart';
 import '../services/database_service.dart';
 import '../services/gemini_service.dart';
 import '../services/people_ledger_service.dart';
+import '../services/person_identity_service.dart';
 import '../services/query_engine.dart';
+import '../services/reconciliation_service.dart';
 import '../services/security_service.dart';
 import '../services/sms_ingestion_service.dart';
 import '../services/statement_file_reader.dart';
@@ -23,6 +25,11 @@ class FinanceProvider extends ChangeNotifier {
   List<GroupMember> _groupMembers = [];
   List<GroupExpense> _groupExpenses = [];
   List<GroupExpenseSplit> _groupSplits = [];
+  List<PersonIdentifier> _personIdentifiers = [];
+  List<TransactionPersonLink> _transactionPersonLinks = [];
+  List<ImportBatch> _importBatches = [];
+  List<TransactionRefundLink> _refundLinks = [];
+  Set<String> _dismissedReminderIds = {};
   bool _isLoading = true;
   bool _hasGeminiApiKey = false;
 
@@ -41,11 +48,13 @@ class FinanceProvider extends ChangeNotifier {
   String _searchQuery = '';
   String _selectedCategory = 'all';
   String _selectedAmountRange = 'all';
+  String _selectedPurpose = 'all';
 
   List<TransactionModel> get allTransactions => _allTransactions;
   bool get hasGeminiApiKey => _hasGeminiApiKey;
   String get selectedAmountRange => _selectedAmountRange;
   String get selectedCategory => _selectedCategory;
+  String get selectedPurpose => _selectedPurpose;
 
   // Sync getters
   String? get currentUserId => _currentUserId;
@@ -61,19 +70,25 @@ class FinanceProvider extends ChangeNotifier {
 
   List<TransactionModel> get transactions {
     return _allTransactions.where((t) {
-      // 1. Search Query
+      // 1. Search Query (merchant, narration, category, bank reference, notes)
       if (_searchQuery.isNotEmpty) {
         final q = _searchQuery.toLowerCase();
         final match = t.cleanMerchantName.toLowerCase().contains(q) ||
             t.rawDescription.toLowerCase().contains(q) ||
-            t.categoryName.toLowerCase().contains(q);
+            t.categoryName.toLowerCase().contains(q) ||
+            (t.bankReference?.toLowerCase().contains(q) ?? false) ||
+            (t.notes?.toLowerCase().contains(q) ?? false);
         if (!match) return false;
       }
       // 2. Category Filter
       if (_selectedCategory != 'all' && t.categoryName != _selectedCategory) {
         return false;
       }
-      // 3. Amount Range
+      // 3. Purpose Filter
+      if (_selectedPurpose != 'all' && t.purpose != _selectedPurpose) {
+        return false;
+      }
+      // 4. Amount Range
       if (_selectedAmountRange == 'under_500' && t.amount > 50000) return false;
       if (_selectedAmountRange == '500_to_5000' &&
           (t.amount <= 50000 || t.amount > 500000)) return false;
@@ -97,6 +112,43 @@ class FinanceProvider extends ChangeNotifier {
   List<GroupMember> get groupMembers => _groupMembers;
   List<GroupExpense> get groupExpenses => _groupExpenses;
   List<GroupExpenseSplit> get groupSplits => _groupSplits;
+  List<PersonIdentifier> get personIdentifiers => _personIdentifiers;
+  List<TransactionPersonLink> get transactionPersonLinks =>
+      _transactionPersonLinks;
+  List<ImportBatch> get importBatches => _importBatches;
+
+  List<TransactionPersonLink> get pendingPersonSuggestions =>
+      transactionPersonLinks.where((l) => !l.deleted && l.isSuggested).toList();
+
+  List<PersonIdentifier> identifiersForPerson(String personId) =>
+      personIdentifiers
+          .where((i) => !i.deleted && i.personId == personId)
+          .toList();
+
+  PersonInsightsReport? buildPersonInsightsReport(
+    String personId, {
+    String? startDate,
+    String? endDate,
+    String directionFilter = 'all',
+    String? purposeFilter,
+  }) {
+    final matches = people.where((p) => p.id == personId && !p.deleted);
+    if (matches.isEmpty) return null;
+    return PersonIdentityService.buildPersonReport(
+      person: matches.first,
+      identifiers: personIdentifiers,
+      links: transactionPersonLinks,
+      transactions: allTransactions,
+      debts: personDebts,
+      repayments: debtRepayments,
+      groupExpenses: groupExpenses,
+      groupSplits: groupSplits,
+      startDate: startDate,
+      endDate: endDate,
+      directionFilter: directionFilter,
+      purposeFilter: purposeFilter,
+    );
+  }
 
   OverallPeopleSummary get peopleSummary => PeopleLedgerService.computeSummary(
         people: _people,
@@ -107,33 +159,65 @@ class FinanceProvider extends ChangeNotifier {
         splits: _groupSplits,
       );
 
-  // Financial Computations
-  double get totalIncome {
-    final credits = _allTransactions.where((t) => t.isCredit);
-    final sum = credits.fold<int>(0, (prev, t) => prev + t.amount);
-    return sum / 100.0;
+  PersonalAccountingSummary get personalAccounting =>
+      PeopleLedgerService.computePersonalAccounting(
+        transactions: allTransactions,
+        groupExpenses: groupExpenses,
+        groupSplits: groupSplits,
+        refundLinks: refundLinks,
+      );
+
+  List<TransactionRefundLink> get refundLinks => _refundLinks;
+
+  List<ObligationMatchCandidate> get reconciliationSuggestions =>
+      ReconciliationService.suggestObligationSettlements(
+        transactions: allTransactions,
+        people: people,
+        debts: personDebts,
+        groupExpenses: groupExpenses,
+        groupSplits: groupSplits,
+        repayments: debtRepayments,
+        personLinks: transactionPersonLinks,
+      );
+
+  List<RefundMatchCandidate> get refundMatchSuggestions =>
+      ReconciliationService.suggestRefundLinks(
+        transactions: allTransactions,
+        existingLinks: refundLinks,
+      );
+
+  List<ObligationReminder> get activeReminders =>
+      ReconciliationService.computeDueReminders(
+        debts: personDebts,
+        people: people,
+        dismissedIds: _dismissedReminderIds,
+      );
+
+  List<SimplifiedGroupTransfer> simplifiedTransfersForGroup(String groupId) {
+    final gMembers =
+        groupMembers.where((m) => m.groupId == groupId && !m.deleted).toList();
+    final gExpenses =
+        groupExpenses.where((e) => e.groupId == groupId && !e.deleted).toList();
+    final gSplits =
+        groupSplits.where((s) => s.groupId == groupId && !s.deleted).toList();
+    return PeopleLedgerService.computeGroupDebtSimplification(
+      members: gMembers,
+      expenses: gExpenses,
+      splits: gSplits,
+    );
   }
 
-  double get totalExpense {
-    final debits = _allTransactions.where((t) => t.isDebit);
-    final sum = debits.fold<int>(0, (prev, t) => prev + t.amount);
-    return sum / 100.0;
-  }
+  // Financial Computations (integer-paise backed with §4.8 purpose separation)
+  double get totalIncome => personalAccounting.personalIncomeRupees;
 
-  double get netFlow => totalIncome - totalExpense;
+  double get totalExpense => personalAccounting.personalExpenseRupees;
 
-  double get savingsRate {
-    if (totalIncome == 0) return 0.0;
-    return (netFlow / totalIncome) * 100.0;
-  }
+  double get netFlow => personalAccounting.netPersonalSavingsRupees;
 
-  Map<String, double> get categoryBreakdown {
-    final map = <String, double>{};
-    for (final t in _allTransactions.where((t) => t.isDebit)) {
-      map[t.categoryName] = (map[t.categoryName] ?? 0) + (t.amount / 100.0);
-    }
-    return map;
-  }
+  double get savingsRate => personalAccounting.savingsRatePercent;
+
+  Map<String, double> get categoryBreakdown =>
+      personalAccounting.categoryBreakdownRupees;
 
   FinanceProvider({bool autoInit = true}) {
     _isLoading = autoInit;
@@ -373,6 +457,310 @@ class FinanceProvider extends ChangeNotifier {
     _groupMembers = await db.getGroupMembers(userId: userId);
     _groupExpenses = await db.getGroupExpenses(userId: userId);
     _groupSplits = await db.getGroupExpenseSplits(userId: userId);
+    _personIdentifiers = await db.getPersonIdentifiers(userId: userId);
+    _transactionPersonLinks =
+        await db.getTransactionPersonLinks(userId: userId);
+    _importBatches = await db.getImportBatches(userId: userId);
+    _refundLinks = await db.getRefundLinks(userId: userId);
+    _dismissedReminderIds = await db.getDismissedReminderIds(userId: userId);
+  }
+
+  // --- Stage C: Reconciliation, Refund Links & Reminders ---
+
+  Future<void> confirmReconciliation(ObligationMatchCandidate candidate) async {
+    final tx = candidate.transaction;
+    final repayment = DebtRepayment(
+      id: UuidGenerator.v4(),
+      userId: _currentUserId,
+      personId: candidate.person.id,
+      debtId: candidate.debt?.id,
+      groupSplitId: candidate.groupSplit?.id,
+      linkedTransactionId: tx.id,
+      amount: candidate.suggestedApplyPaise,
+      direction: tx.isCredit ? 'received' : 'paid',
+      date: tx.date,
+      notes: candidate.matchBasis,
+      idempotencyKey: candidate.idempotencyKey,
+      syncEnabled: isSignedIn,
+    );
+
+    await DatabaseService.instance.recordRepayment(
+      repayment,
+      userId: _currentUserId,
+    );
+    await DatabaseService.instance.updateTransactionClassification(
+      id: tx.id,
+      purpose: TransactionPurposes.repayment,
+      userId: _currentUserId,
+    );
+    await loadData();
+    if (isSignedIn) {
+      syncNow();
+    }
+  }
+
+  Future<void> confirmRefundLink(RefundMatchCandidate candidate) async {
+    final link = TransactionRefundLink(
+      id: UuidGenerator.v4(),
+      userId: _currentUserId,
+      refundTransactionId: candidate.refundTransaction.id,
+      originalTransactionId: candidate.originalTransaction.id,
+      refundAmount: candidate.refundAmountPaise,
+      status: PersonLinkStatuses.confirmed,
+      matchBasis: candidate.matchBasis,
+      syncEnabled: isSignedIn,
+    );
+    await DatabaseService.instance.upsertRefundLink(
+      link,
+      userId: _currentUserId,
+    );
+    await DatabaseService.instance.updateTransactionClassification(
+      id: candidate.refundTransaction.id,
+      purpose: TransactionPurposes.refund,
+      userId: _currentUserId,
+    );
+    await loadData();
+    if (isSignedIn) {
+      syncNow();
+    }
+  }
+
+  Future<void> rejectRefundLink(RefundMatchCandidate candidate) async {
+    final link = TransactionRefundLink(
+      id: UuidGenerator.v4(),
+      userId: _currentUserId,
+      refundTransactionId: candidate.refundTransaction.id,
+      originalTransactionId: candidate.originalTransaction.id,
+      refundAmount: candidate.refundAmountPaise,
+      status: PersonLinkStatuses.rejected,
+      matchBasis: candidate.matchBasis,
+      syncEnabled: isSignedIn,
+    );
+    await DatabaseService.instance.upsertRefundLink(
+      link,
+      userId: _currentUserId,
+    );
+    await loadData();
+    if (isSignedIn) {
+      syncNow();
+    }
+  }
+
+  Future<void> dismissReminder(String reminderId) async {
+    await DatabaseService.instance.dismissReminder(
+      reminderId,
+      userId: _currentUserId,
+    );
+    _dismissedReminderIds.add(reminderId);
+    notifyListeners();
+  }
+
+  // --- Stage A Identity & Classification Actions ---
+
+  Future<void> updateTransactionClassification({
+    required String id,
+    String? purpose,
+    String? paymentStatus,
+    String? txTime,
+    String? notes,
+  }) async {
+    await DatabaseService.instance.updateTransactionClassification(
+      id: id,
+      purpose: purpose,
+      paymentStatus: paymentStatus,
+      txTime: txTime,
+      notes: notes,
+      userId: _currentUserId,
+    );
+    await loadData();
+    if (isSignedIn) {
+      syncNow();
+    }
+  }
+
+  Future<void> addPersonIdentifier({
+    required String personId,
+    required String identifierType,
+    required String identifierValue,
+    bool confirmed = true,
+  }) async {
+    final cleaned = identifierValue.trim().toLowerCase();
+    if (cleaned.isEmpty) {
+      throw ArgumentError('Identifier value cannot be empty.');
+    }
+    final identifier = PersonIdentifier(
+      id: UuidGenerator.v4(),
+      userId: _currentUserId,
+      personId: personId,
+      identifierType: identifierType,
+      identifierValue: cleaned,
+      confirmed: confirmed,
+      syncEnabled: isSignedIn,
+    );
+    await DatabaseService.instance.upsertPersonIdentifier(
+      identifier,
+      userId: _currentUserId,
+    );
+    await loadData();
+    if (isSignedIn) {
+      syncNow();
+    }
+  }
+
+  Future<void> removePersonIdentifier(String identifierId) async {
+    await DatabaseService.instance.softDeletePersonIdentifier(
+      identifierId,
+      userId: _currentUserId,
+    );
+    await loadData();
+    if (isSignedIn) {
+      syncNow();
+    }
+  }
+
+  Future<void> linkTransactionToPerson({
+    required String transactionId,
+    required String personId,
+    double confidence = 1.0,
+    String? matchBasis,
+    bool confirmed = false,
+  }) async {
+    final link = TransactionPersonLink(
+      id: UuidGenerator.v4(),
+      userId: _currentUserId,
+      transactionId: transactionId,
+      personId: personId,
+      confidence: confidence,
+      matchBasis: matchBasis,
+      status:
+          confirmed ? PersonLinkStatuses.confirmed : PersonLinkStatuses.suggested,
+      syncEnabled: isSignedIn,
+    );
+    await DatabaseService.instance.upsertTransactionPersonLink(
+      link,
+      userId: _currentUserId,
+    );
+    await loadData();
+    if (isSignedIn) {
+      syncNow();
+    }
+  }
+
+  Future<void> confirmTransactionPersonLink(String linkId) async {
+    await DatabaseService.instance.updateTransactionPersonLinkStatus(
+      linkId: linkId,
+      status: PersonLinkStatuses.confirmed,
+      userId: _currentUserId,
+    );
+    await loadData();
+    if (isSignedIn) {
+      syncNow();
+    }
+  }
+
+  Future<void> rejectTransactionPersonLink(String linkId) async {
+    await DatabaseService.instance.updateTransactionPersonLinkStatus(
+      linkId: linkId,
+      status: PersonLinkStatuses.rejected,
+      userId: _currentUserId,
+    );
+    await loadData();
+    if (isSignedIn) {
+      syncNow();
+    }
+  }
+
+  Future<void> linkDebtToTransaction({
+    required String debtId,
+    required String? transactionId,
+  }) async {
+    await DatabaseService.instance.linkDebtToTransaction(
+      debtId: debtId,
+      transactionId: transactionId,
+      userId: _currentUserId,
+    );
+    await loadData();
+    if (isSignedIn) {
+      syncNow();
+    }
+  }
+
+  Future<void> confirmPersonMatchAndSaveIdentifier(
+    TransactionPersonLink link, {
+    String? identifierType,
+    String? identifierValue,
+  }) async {
+    await DatabaseService.instance.updateTransactionPersonLinkStatus(
+      linkId: link.id,
+      status: PersonLinkStatuses.confirmed,
+      userId: _currentUserId,
+    );
+    if (identifierType != null &&
+        identifierValue != null &&
+        identifierValue.trim().isNotEmpty) {
+      final cleanVal = identifierValue.trim().toLowerCase();
+      final exists = _personIdentifiers.any((i) =>
+          !i.deleted &&
+          i.personId == link.personId &&
+          i.identifierType == identifierType &&
+          i.identifierValue.toLowerCase() == cleanVal);
+      if (!exists) {
+        await DatabaseService.instance.upsertPersonIdentifier(
+          PersonIdentifier(
+            id: UuidGenerator.v4(),
+            userId: _currentUserId,
+            personId: link.personId,
+            identifierType: identifierType,
+            identifierValue: cleanVal,
+            confirmed: true,
+            syncEnabled: isSignedIn,
+          ),
+          userId: _currentUserId,
+        );
+      }
+    }
+    await loadData();
+    if (isSignedIn) {
+      syncNow();
+    }
+  }
+
+  Future<int> refreshPersonMatchSuggestions() async {
+    final candidates = PersonIdentityService.suggestMatches(
+      transactions: _allTransactions,
+      people: _people,
+      identifiers: _personIdentifiers,
+      existingLinks: _transactionPersonLinks,
+    );
+    if (candidates.isEmpty) return 0;
+    for (final c in candidates) {
+      final link = c.toSuggestedLink(
+        userId: _currentUserId,
+        syncEnabled: isSignedIn,
+      );
+      await DatabaseService.instance.upsertTransactionPersonLink(
+        link,
+        userId: _currentUserId,
+      );
+    }
+    await _loadPeopleData(_currentUserId);
+    notifyListeners();
+    return candidates.length;
+  }
+
+  Future<void> linkRepaymentToTransaction({
+    required String repaymentId,
+    required String? transactionId,
+  }) async {
+    await DatabaseService.instance.linkRepaymentToTransaction(
+      repaymentId: repaymentId,
+      transactionId: transactionId,
+      userId: _currentUserId,
+    );
+    await loadData();
+    if (isSignedIn) {
+      syncNow();
+    }
   }
 
   Future<void> loadData() async {
@@ -488,18 +876,24 @@ class FinanceProvider extends ChangeNotifier {
     required String name,
     String? description,
     required List<String> memberNames,
+    bool isCollaborative = false,
   }) async {
     final cleanedName = name.trim();
     if (cleanedName.isEmpty) {
       throw ArgumentError('Group name cannot be empty.');
     }
     final groupId = UuidGenerator.v4();
+    final inviteCode = isCollaborative
+        ? UuidGenerator.v4().substring(0, 8).toUpperCase()
+        : null;
     final group = ExpenseGroup(
       id: groupId,
       userId: _currentUserId,
       name: cleanedName,
       description:
           description?.trim().isEmpty == true ? null : description?.trim(),
+      isCollaborative: isCollaborative,
+      inviteCode: inviteCode,
       syncEnabled: isSignedIn,
     );
 
@@ -737,7 +1131,11 @@ class FinanceProvider extends ChangeNotifier {
         'No valid transactions found in this file. Please verify the CSV/TXT structure and selected bank format.',
       );
     }
-    return _commitParsedImport(parsed);
+    return _commitParsedImport(
+      parsed,
+      fileName: 'statement.csv',
+      fileType: 'csv',
+    );
   }
 
   /// Parses raw statement bytes (CSV, TXT, XLSX/XLS, PDF — including password-protected
@@ -759,18 +1157,104 @@ class FinanceProvider extends ChangeNotifier {
         'No valid transactions found in this file. Please verify the statement format or bank selection.',
       );
     }
-    return _commitParsedImport(parsed);
+    return _commitParsedImport(
+      parsed,
+      fileName: 'statement.${extension.toLowerCase()}',
+      fileType: extension.toLowerCase(),
+    );
+  }
+
+  /// Parses raw statement bytes for preview without writing to SQLite yet.
+  Future<List<TransactionModel>> previewStatementBytes({
+    required Uint8List bytes,
+    required String extension,
+    BankFormat? format,
+    String? password,
+  }) async {
+    final parsed = await StatementFileReader.parseBytes(
+      bytes: bytes,
+      extension: extension,
+      forceFormat: format,
+      password: password,
+    );
+    if (parsed.isEmpty) {
+      throw const FormatException(
+        'No valid transactions found in this file. Please verify the statement format or bank selection.',
+      );
+    }
+    return parsed;
+  }
+
+  /// Commits already-previewed transactions atomically as a tracked ImportBatch.
+  Future<Map<String, int>> commitPreviewedImport(
+    List<TransactionModel> parsed, {
+    required String fileName,
+    required String fileType,
+  }) {
+    return _commitParsedImport(
+      parsed,
+      fileName: fileName,
+      fileType: fileType,
+    );
   }
 
   Future<Map<String, int>> _commitParsedImport(
-      List<TransactionModel> parsed) async {
-    final stats = await DatabaseService.instance.insertTransactionsBatch(
-      parsed,
+    List<TransactionModel> parsed, {
+    required String fileName,
+    required String fileType,
+  }) async {
+    final batchId = UuidGenerator.v4();
+    final batchTagged =
+        parsed.map((t) => t.copyWith(importBatchId: batchId)).toList();
+
+    final batch = ImportBatch(
+      id: batchId,
+      userId: _currentUserId,
+      fileName: fileName,
+      fileType: fileType,
+      bankFormat: batchTagged.first.bankFormat,
+      source: TransactionSources.statement,
+      importedCount: batchTagged.length,
+      reviewCount:
+          batchTagged.where((t) => t.reviewStatus == ReviewStatuses.needsReview).length,
+      syncEnabled: isSignedIn,
+    );
+    await DatabaseService.instance.insertImportBatch(
+      batch,
       userId: _currentUserId,
     );
 
+    final stats = await DatabaseService.instance.insertTransactionsBatch(
+      batchTagged,
+      userId: _currentUserId,
+    );
+
+    final imported = stats['imported'] ?? 0;
+    final duplicates = stats['duplicates'] ?? 0;
+    if (imported != batch.importedCount || duplicates != 0) {
+      await DatabaseService.instance.insertImportBatch(
+        ImportBatch(
+          id: batchId,
+          userId: _currentUserId,
+          fileName: fileName,
+          fileType: fileType,
+          bankFormat: batchTagged.first.bankFormat,
+          source: TransactionSources.statement,
+          importedCount: imported,
+          duplicateCount: duplicates,
+          reviewCount: stats['review'] ?? batch.reviewCount,
+          importedAt: batch.importedAt,
+          syncEnabled: isSignedIn,
+        ),
+        userId: _currentUserId,
+      );
+    }
+
     await loadData();
-    if (isSignedIn && (stats['imported'] ?? 0) > 0) {
+    if (imported > 0) {
+      await refreshPersonMatchSuggestions();
+    }
+    if (isSignedIn && imported > 0) {
       // Auto-sync after confirmed import
       syncNow();
     }
@@ -902,6 +1386,11 @@ class FinanceProvider extends ChangeNotifier {
 
   void setAmountRange(String range) {
     _selectedAmountRange = range;
+    notifyListeners();
+  }
+
+  void setPurposeFilter(String purpose) {
+    _selectedPurpose = purpose;
     notifyListeners();
   }
 }

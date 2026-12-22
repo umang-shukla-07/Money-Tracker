@@ -120,6 +120,7 @@ class PersonDebtRecord {
   final String date; // YYYY-MM-DD
   final String? reason;
   final String? dueDate; // YYYY-MM-DD
+  final String? linkedTransactionId;
   final String? notes;
   final String updatedAt;
   final bool deleted;
@@ -135,6 +136,7 @@ class PersonDebtRecord {
     required this.date,
     this.reason,
     this.dueDate,
+    this.linkedTransactionId,
     this.notes,
     String? updatedAt,
     this.deleted = false,
@@ -162,6 +164,7 @@ class PersonDebtRecord {
         'date': date,
         'reason': reason,
         'due_date': dueDate,
+        'linked_transaction_id': linkedTransactionId,
         'notes': notes,
         'updated_at': updatedAt,
         'deleted': deleted ? 1 : 0,
@@ -178,6 +181,7 @@ class PersonDebtRecord {
         'date': date,
         'reason': reason,
         'due_date': dueDate,
+        'linked_transaction_id': linkedTransactionId,
         'notes': notes,
         'updated_at': updatedAt,
         'deleted': deleted,
@@ -194,6 +198,7 @@ class PersonDebtRecord {
         date: map['date'] as String,
         reason: map['reason'] as String?,
         dueDate: map['due_date'] as String?,
+        linkedTransactionId: map['linked_transaction_id'] as String?,
         notes: map['notes'] as String?,
         updatedAt: _normalizeUtc(map['updated_at'],
             fallbackDate: map['date'] as String?),
@@ -206,6 +211,7 @@ class PersonDebtRecord {
     int? paidAmount,
     String? reason,
     String? dueDate,
+    String? linkedTransactionId,
     String? notes,
     String? updatedAt,
     bool? deleted,
@@ -221,6 +227,7 @@ class PersonDebtRecord {
         date: date,
         reason: reason ?? this.reason,
         dueDate: dueDate ?? this.dueDate,
+        linkedTransactionId: linkedTransactionId ?? this.linkedTransactionId,
         notes: notes ?? this.notes,
         updatedAt: updatedAt ?? DateTime.now().toUtc().toIso8601String(),
         deleted: deleted ?? this.deleted,
@@ -234,10 +241,12 @@ class DebtRepayment {
   final String personId;
   final String? debtId;
   final String? groupSplitId;
+  final String? linkedTransactionId;
   final int amount; // integer paise
   final String direction; // 'received' | 'paid'
   final String date; // YYYY-MM-DD
   final String? notes;
+  final String? idempotencyKey;
   final String updatedAt;
   final bool deleted;
   final bool syncEnabled;
@@ -248,10 +257,12 @@ class DebtRepayment {
     required this.personId,
     this.debtId,
     this.groupSplitId,
+    this.linkedTransactionId,
     required this.amount,
     required this.direction,
     required this.date,
     this.notes,
+    this.idempotencyKey,
     String? updatedAt,
     this.deleted = false,
     this.syncEnabled = true,
@@ -263,10 +274,12 @@ class DebtRepayment {
         'person_id': personId,
         'debt_id': debtId,
         'group_split_id': groupSplitId,
+        'linked_transaction_id': linkedTransactionId,
         'amount': amount,
         'direction': direction,
         'date': date,
         'notes': notes,
+        'idempotency_key': idempotencyKey,
         'updated_at': updatedAt,
         'deleted': deleted ? 1 : 0,
         'sync_enabled': syncEnabled ? 1 : 0,
@@ -278,10 +291,12 @@ class DebtRepayment {
         'person_id': personId,
         'debt_id': debtId,
         'group_split_id': groupSplitId,
+        'linked_transaction_id': linkedTransactionId,
         'amount': amount,
         'direction': direction,
         'date': date,
         'notes': notes,
+        'idempotency_key': idempotencyKey,
         'updated_at': updatedAt,
         'deleted': deleted,
       };
@@ -292,10 +307,12 @@ class DebtRepayment {
         personId: map['person_id'] as String,
         debtId: map['debt_id'] as String?,
         groupSplitId: map['group_split_id'] as String?,
+        linkedTransactionId: map['linked_transaction_id'] as String?,
         amount: (map['amount'] as num).toInt(),
         direction: map['direction'] as String,
         date: map['date'] as String,
         notes: map['notes'] as String?,
+        idempotencyKey: map['idempotency_key'] as String?,
         updatedAt: _normalizeUtc(map['updated_at'],
             fallbackDate: map['date'] as String?),
         deleted: _asBool(map['deleted']),
@@ -304,6 +321,8 @@ class DebtRepayment {
 
   DebtRepayment copyWith({
     String? userId,
+    String? linkedTransactionId,
+    String? idempotencyKey,
     String? updatedAt,
     bool? deleted,
     bool? syncEnabled,
@@ -314,10 +333,12 @@ class DebtRepayment {
         personId: personId,
         debtId: debtId,
         groupSplitId: groupSplitId,
+        linkedTransactionId: linkedTransactionId ?? this.linkedTransactionId,
         amount: amount,
         direction: direction,
         date: date,
         notes: notes,
+        idempotencyKey: idempotencyKey ?? this.idempotencyKey,
         updatedAt: updatedAt ?? DateTime.now().toUtc().toIso8601String(),
         deleted: deleted ?? this.deleted,
         syncEnabled: syncEnabled ?? this.syncEnabled,
@@ -329,6 +350,8 @@ class ExpenseGroup {
   final String? userId;
   final String name;
   final String? description;
+  final bool isCollaborative;
+  final String? inviteCode;
   final String updatedAt;
   final bool deleted;
   final bool syncEnabled;
@@ -338,6 +361,8 @@ class ExpenseGroup {
     this.userId,
     required this.name,
     this.description,
+    this.isCollaborative = false,
+    this.inviteCode,
     String? updatedAt,
     this.deleted = false,
     this.syncEnabled = true,
@@ -348,6 +373,8 @@ class ExpenseGroup {
         'user_id': userId,
         'name': name,
         'description': description,
+        'is_collaborative': isCollaborative ? 1 : 0,
+        'invite_code': inviteCode,
         'updated_at': updatedAt,
         'deleted': deleted ? 1 : 0,
         'sync_enabled': syncEnabled ? 1 : 0,
@@ -358,6 +385,8 @@ class ExpenseGroup {
         'user_id': userId,
         'name': name,
         'description': description,
+        'is_collaborative': isCollaborative,
+        'invite_code': inviteCode,
         'updated_at': updatedAt,
         'deleted': deleted,
       };
@@ -367,6 +396,8 @@ class ExpenseGroup {
         userId: map['user_id'] as String?,
         name: map['name'] as String,
         description: map['description'] as String?,
+        isCollaborative: _asBool(map['is_collaborative']),
+        inviteCode: map['invite_code'] as String?,
         updatedAt: _normalizeUtc(map['updated_at']),
         deleted: _asBool(map['deleted']),
         syncEnabled: _asBool(map['sync_enabled'], fallback: true),
@@ -376,6 +407,8 @@ class ExpenseGroup {
     String? userId,
     String? name,
     String? description,
+    bool? isCollaborative,
+    String? inviteCode,
     String? updatedAt,
     bool? deleted,
     bool? syncEnabled,
@@ -385,6 +418,8 @@ class ExpenseGroup {
         userId: userId ?? this.userId,
         name: name ?? this.name,
         description: description ?? this.description,
+        isCollaborative: isCollaborative ?? this.isCollaborative,
+        inviteCode: inviteCode ?? this.inviteCode,
         updatedAt: updatedAt ?? DateTime.now().toUtc().toIso8601String(),
         deleted: deleted ?? this.deleted,
         syncEnabled: syncEnabled ?? this.syncEnabled,
@@ -690,4 +725,442 @@ class GroupExpenseSplit {
         deleted: deleted ?? this.deleted,
         syncEnabled: syncEnabled ?? this.syncEnabled,
       );
+}
+
+class IdentifierTypes {
+  static const String upiId = 'upi_id';
+  static const String alias = 'alias';
+  static const String phone = 'phone';
+  static const String accountRef = 'account_ref';
+
+  static const Set<String> allowed = {upiId, alias, phone, accountRef};
+
+  static String normalizeOrFallback(String? rawType) {
+    final cleaned = rawType?.trim().toLowerCase() ?? '';
+    return allowed.contains(cleaned) ? cleaned : alias;
+  }
+}
+
+class PersonIdentifier {
+  final String id;
+  final String? userId;
+  final String personId;
+  final String identifierType; // 'upi_id' | 'alias' | 'phone' | 'account_ref'
+  final String identifierValue;
+  final bool confirmed;
+  final String updatedAt;
+  final bool deleted;
+  final bool syncEnabled;
+
+  PersonIdentifier({
+    required this.id,
+    this.userId,
+    required this.personId,
+    String identifierType = IdentifierTypes.upiId,
+    required this.identifierValue,
+    this.confirmed = true,
+    String? updatedAt,
+    this.deleted = false,
+    this.syncEnabled = true,
+  })  : identifierType = IdentifierTypes.normalizeOrFallback(identifierType),
+        updatedAt = updatedAt ?? DateTime.now().toUtc().toIso8601String();
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'user_id': userId,
+        'person_id': personId,
+        'identifier_type': identifierType,
+        'identifier_value': identifierValue,
+        'confirmed': confirmed ? 1 : 0,
+        'updated_at': updatedAt,
+        'deleted': deleted ? 1 : 0,
+        'sync_enabled': syncEnabled ? 1 : 0,
+      };
+
+  Map<String, dynamic> toSupabaseMap() => {
+        'id': id,
+        'user_id': userId,
+        'person_id': personId,
+        'identifier_type': identifierType,
+        'identifier_value': identifierValue,
+        'confirmed': confirmed,
+        'updated_at': updatedAt,
+        'deleted': deleted,
+      };
+
+  factory PersonIdentifier.fromMap(Map<String, dynamic> map) =>
+      PersonIdentifier(
+        id: map['id'] as String,
+        userId: map['user_id'] as String?,
+        personId: map['person_id'] as String,
+        identifierType: IdentifierTypes.normalizeOrFallback(
+            map['identifier_type'] as String?),
+        identifierValue: map['identifier_value'] as String,
+        confirmed: _asBool(map['confirmed'], fallback: true),
+        updatedAt: _normalizeUtc(map['updated_at']),
+        deleted: _asBool(map['deleted']),
+        syncEnabled: _asBool(map['sync_enabled'], fallback: true),
+      );
+
+  PersonIdentifier copyWith({
+    String? userId,
+    bool? confirmed,
+    String? updatedAt,
+    bool? deleted,
+    bool? syncEnabled,
+  }) =>
+      PersonIdentifier(
+        id: id,
+        userId: userId ?? this.userId,
+        personId: personId,
+        identifierType: identifierType,
+        identifierValue: identifierValue,
+        confirmed: confirmed ?? this.confirmed,
+        updatedAt: updatedAt ?? DateTime.now().toUtc().toIso8601String(),
+        deleted: deleted ?? this.deleted,
+        syncEnabled: syncEnabled ?? this.syncEnabled,
+      );
+}
+
+class PersonLinkStatuses {
+  static const String suggested = 'suggested';
+  static const String confirmed = 'confirmed';
+  static const String rejected = 'rejected';
+
+  static const Set<String> allowed = {suggested, confirmed, rejected};
+
+  static String normalizeOrFallback(String? rawStatus) {
+    final cleaned = rawStatus?.trim().toLowerCase() ?? '';
+    return allowed.contains(cleaned) ? cleaned : suggested;
+  }
+}
+
+class TransactionPersonLink {
+  final String id;
+  final String? userId;
+  final String transactionId;
+  final String personId;
+  final double confidence;
+  final String? matchBasis;
+  final String status; // 'suggested' | 'confirmed' | 'rejected'
+  final String updatedAt;
+  final bool deleted;
+  final bool syncEnabled;
+
+  TransactionPersonLink({
+    required this.id,
+    this.userId,
+    required this.transactionId,
+    required this.personId,
+    this.confidence = 1.0,
+    this.matchBasis,
+    String status = PersonLinkStatuses.suggested,
+    String? updatedAt,
+    this.deleted = false,
+    this.syncEnabled = true,
+  })  : status = PersonLinkStatuses.normalizeOrFallback(status),
+        updatedAt = updatedAt ?? DateTime.now().toUtc().toIso8601String();
+
+  bool get isConfirmed => status == PersonLinkStatuses.confirmed;
+  bool get isSuggested => status == PersonLinkStatuses.suggested;
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'user_id': userId,
+        'transaction_id': transactionId,
+        'person_id': personId,
+        'confidence': confidence,
+        'match_basis': matchBasis,
+        'status': status,
+        'updated_at': updatedAt,
+        'deleted': deleted ? 1 : 0,
+        'sync_enabled': syncEnabled ? 1 : 0,
+      };
+
+  Map<String, dynamic> toSupabaseMap() => {
+        'id': id,
+        'user_id': userId,
+        'transaction_id': transactionId,
+        'person_id': personId,
+        'confidence': confidence,
+        'match_basis': matchBasis,
+        'status': status,
+        'updated_at': updatedAt,
+        'deleted': deleted,
+      };
+
+  factory TransactionPersonLink.fromMap(Map<String, dynamic> map) =>
+      TransactionPersonLink(
+        id: map['id'] as String,
+        userId: map['user_id'] as String?,
+        transactionId: map['transaction_id'] as String,
+        personId: map['person_id'] as String,
+        confidence: (map['confidence'] as num?)?.toDouble() ?? 1.0,
+        matchBasis: map['match_basis'] as String?,
+        status: PersonLinkStatuses.normalizeOrFallback(map['status'] as String?),
+        updatedAt: _normalizeUtc(map['updated_at']),
+        deleted: _asBool(map['deleted']),
+        syncEnabled: _asBool(map['sync_enabled'], fallback: true),
+      );
+
+  TransactionPersonLink copyWith({
+    String? userId,
+    String? status,
+    double? confidence,
+    String? matchBasis,
+    String? updatedAt,
+    bool? deleted,
+    bool? syncEnabled,
+  }) =>
+      TransactionPersonLink(
+        id: id,
+        userId: userId ?? this.userId,
+        transactionId: transactionId,
+        personId: personId,
+        confidence: confidence ?? this.confidence,
+        matchBasis: matchBasis ?? this.matchBasis,
+        status: status ?? this.status,
+        updatedAt: updatedAt ?? DateTime.now().toUtc().toIso8601String(),
+        deleted: deleted ?? this.deleted,
+        syncEnabled: syncEnabled ?? this.syncEnabled,
+      );
+}
+
+class ImportBatch {
+  final String id;
+  final String? userId;
+  final String fileName;
+  final String fileType;
+  final String? bankFormat;
+  final String source;
+  final int importedCount;
+  final int duplicateCount;
+  final int reviewCount;
+  final String importedAt;
+  final String updatedAt;
+  final bool deleted;
+  final bool syncEnabled;
+
+  ImportBatch({
+    required this.id,
+    this.userId,
+    required this.fileName,
+    required this.fileType,
+    this.bankFormat,
+    this.source = 'statement',
+    this.importedCount = 0,
+    this.duplicateCount = 0,
+    this.reviewCount = 0,
+    String? importedAt,
+    String? updatedAt,
+    this.deleted = false,
+    this.syncEnabled = true,
+  })  : importedAt = importedAt ?? DateTime.now().toUtc().toIso8601String(),
+        updatedAt = updatedAt ?? DateTime.now().toUtc().toIso8601String();
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'user_id': userId,
+        'file_name': fileName,
+        'file_type': fileType,
+        'bank_format': bankFormat,
+        'source': source,
+        'imported_count': importedCount,
+        'duplicate_count': duplicateCount,
+        'review_count': reviewCount,
+        'imported_at': importedAt,
+        'updated_at': updatedAt,
+        'deleted': deleted ? 1 : 0,
+        'sync_enabled': syncEnabled ? 1 : 0,
+      };
+
+  Map<String, dynamic> toSupabaseMap() => {
+        'id': id,
+        'user_id': userId,
+        'file_name': fileName,
+        'file_type': fileType,
+        'bank_format': bankFormat,
+        'source': source,
+        'imported_count': importedCount,
+        'duplicate_count': duplicateCount,
+        'review_count': reviewCount,
+        'imported_at': importedAt,
+        'updated_at': updatedAt,
+        'deleted': deleted,
+      };
+
+  factory ImportBatch.fromMap(Map<String, dynamic> map) => ImportBatch(
+        id: map['id'] as String,
+        userId: map['user_id'] as String?,
+        fileName: map['file_name'] as String,
+        fileType: map['file_type'] as String,
+        bankFormat: map['bank_format'] as String?,
+        source: (map['source'] as String?) ?? 'statement',
+        importedCount: (map['imported_count'] as num?)?.toInt() ?? 0,
+        duplicateCount: (map['duplicate_count'] as num?)?.toInt() ?? 0,
+        reviewCount: (map['review_count'] as num?)?.toInt() ?? 0,
+        importedAt: _normalizeUtc(map['imported_at']),
+        updatedAt: _normalizeUtc(map['updated_at']),
+        deleted: _asBool(map['deleted']),
+        syncEnabled: _asBool(map['sync_enabled'], fallback: true),
+      );
+
+  ImportBatch copyWith({
+    String? userId,
+    String? updatedAt,
+    bool? deleted,
+    bool? syncEnabled,
+  }) =>
+      ImportBatch(
+        id: id,
+        userId: userId ?? this.userId,
+        fileName: fileName,
+        fileType: fileType,
+        bankFormat: bankFormat,
+        source: source,
+        importedCount: importedCount,
+        duplicateCount: duplicateCount,
+        reviewCount: reviewCount,
+        importedAt: importedAt,
+        updatedAt: updatedAt ?? DateTime.now().toUtc().toIso8601String(),
+        deleted: deleted ?? this.deleted,
+        syncEnabled: syncEnabled ?? this.syncEnabled,
+      );
+}
+
+class TransactionRefundLink {
+  final String id;
+  final String? userId;
+  final String refundTransactionId;
+  final String originalTransactionId;
+  final int refundAmount; // integer paise
+  final String status; // 'suggested' | 'confirmed' | 'rejected'
+  final String? matchBasis;
+  final String updatedAt;
+  final bool deleted;
+  final bool syncEnabled;
+
+  TransactionRefundLink({
+    required this.id,
+    this.userId,
+    required this.refundTransactionId,
+    required this.originalTransactionId,
+    required this.refundAmount,
+    String status = PersonLinkStatuses.suggested,
+    this.matchBasis,
+    String? updatedAt,
+    this.deleted = false,
+    this.syncEnabled = true,
+  })  : status = PersonLinkStatuses.normalizeOrFallback(status),
+        updatedAt = updatedAt ?? DateTime.now().toUtc().toIso8601String();
+
+  bool get isConfirmed => status == PersonLinkStatuses.confirmed;
+  bool get isSuggested => status == PersonLinkStatuses.suggested;
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'user_id': userId,
+        'refund_transaction_id': refundTransactionId,
+        'original_transaction_id': originalTransactionId,
+        'refund_amount': refundAmount,
+        'status': status,
+        'match_basis': matchBasis,
+        'updated_at': updatedAt,
+        'deleted': deleted ? 1 : 0,
+        'sync_enabled': syncEnabled ? 1 : 0,
+      };
+
+  Map<String, dynamic> toSupabaseMap() => {
+        'id': id,
+        'user_id': userId,
+        'refund_transaction_id': refundTransactionId,
+        'original_transaction_id': originalTransactionId,
+        'refund_amount': refundAmount,
+        'status': status,
+        'match_basis': matchBasis,
+        'updated_at': updatedAt,
+        'deleted': deleted,
+      };
+
+  factory TransactionRefundLink.fromMap(Map<String, dynamic> map) =>
+      TransactionRefundLink(
+        id: map['id'] as String,
+        userId: map['user_id'] as String?,
+        refundTransactionId: map['refund_transaction_id'] as String,
+        originalTransactionId: map['original_transaction_id'] as String,
+        refundAmount: (map['refund_amount'] as num).toInt(),
+        status: PersonLinkStatuses.normalizeOrFallback(map['status'] as String?),
+        matchBasis: map['match_basis'] as String?,
+        updatedAt: _normalizeUtc(map['updated_at']),
+        deleted: _asBool(map['deleted']),
+        syncEnabled: _asBool(map['sync_enabled'], fallback: true),
+      );
+
+  TransactionRefundLink copyWith({
+    String? userId,
+    String? status,
+    int? refundAmount,
+    String? matchBasis,
+    String? updatedAt,
+    bool? deleted,
+    bool? syncEnabled,
+  }) =>
+      TransactionRefundLink(
+        id: id,
+        userId: userId ?? this.userId,
+        refundTransactionId: refundTransactionId,
+        originalTransactionId: originalTransactionId,
+        refundAmount: refundAmount ?? this.refundAmount,
+        status: status ?? this.status,
+        matchBasis: matchBasis ?? this.matchBasis,
+        updatedAt: updatedAt ?? DateTime.now().toUtc().toIso8601String(),
+        deleted: deleted ?? this.deleted,
+        syncEnabled: syncEnabled ?? this.syncEnabled,
+      );
+}
+
+class ObligationReminder {
+  final String id;
+  final String title;
+  final String subtitle;
+  final String personId;
+  final String? debtId;
+  final String? groupSplitId;
+  final String dueDate;
+  final int amountPaise;
+  final String direction; // 'collect' | 'pay'
+  final int daysOverdue;
+
+  const ObligationReminder({
+    required this.id,
+    required this.title,
+    required this.subtitle,
+    required this.personId,
+    this.debtId,
+    this.groupSplitId,
+    required this.dueDate,
+    required this.amountPaise,
+    required this.direction,
+    required this.daysOverdue,
+  });
+
+  bool get isOverdue => daysOverdue > 0;
+  bool get isDueToday => daysOverdue == 0;
+  bool get isDueSoon => daysOverdue < 0 && daysOverdue >= -7;
+}
+
+class SimplifiedGroupTransfer {
+  final String fromMemberId;
+  final String fromName;
+  final String toMemberId;
+  final String toName;
+  final int amountPaise;
+
+  const SimplifiedGroupTransfer({
+    required this.fromMemberId,
+    required this.fromName,
+    required this.toMemberId,
+    required this.toName,
+    required this.amountPaise,
+  });
 }

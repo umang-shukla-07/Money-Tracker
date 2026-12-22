@@ -88,8 +88,9 @@ void main() {
         'bank_format': 'HDFC',
       });
 
-      // 2. Perform v1 -> v7 upgrade migration using DatabaseService.upgradeSchema
-      await DatabaseService.upgradeSchema(db, 1, 7);
+      // 2. Perform v1 -> current schema upgrade migration using DatabaseService.upgradeSchema
+      await DatabaseService.upgradeSchema(
+          db, 1, DatabaseService.schemaVersion);
 
       // 3. Verify data preservation and explicit local_profile ownership
       final rows = await db.query('transactions', orderBy: 'date ASC');
@@ -117,7 +118,8 @@ void main() {
     test(
         'A4: Authenticated accounts never access local_profile rows unless explicitly imported',
         () async {
-      await DatabaseService.upgradeSchema(db, 1, 7);
+      await DatabaseService.upgradeSchema(
+          db, 1, DatabaseService.schemaVersion);
       final dbService = DatabaseService.withDatabase(db);
 
       const accountA = 'user_sibling_alpha_111';
@@ -199,7 +201,8 @@ void main() {
     test(
         'Multi-user isolation: User A queries never return User B transactions',
         () async {
-      await DatabaseService.upgradeSchema(db, 1, 7);
+      await DatabaseService.upgradeSchema(
+          db, 1, DatabaseService.schemaVersion);
 
       const siblingA = 'sibling_alpha_uuid';
       const siblingB = 'sibling_beta_uuid';

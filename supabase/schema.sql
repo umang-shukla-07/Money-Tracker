@@ -27,11 +27,28 @@ CREATE TABLE IF NOT EXISTS merchant_rules (
     created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
+-- 2B. IMPORT BATCHES TABLE (Created before transactions for FK safety)
+CREATE TABLE IF NOT EXISTS import_batches (
+    id TEXT PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    file_name TEXT NOT NULL,
+    file_type TEXT NOT NULL,
+    bank_format TEXT,
+    source TEXT NOT NULL DEFAULT 'statement' CHECK (source IN ('statement', 'manual', 'sms')),
+    imported_count INTEGER NOT NULL DEFAULT 0,
+    duplicate_count INTEGER NOT NULL DEFAULT 0,
+    review_count INTEGER NOT NULL DEFAULT 0,
+    imported_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+    deleted BOOLEAN NOT NULL DEFAULT false
+);
+
 -- 3. TRANSACTIONS TABLE
 CREATE TABLE IF NOT EXISTS transactions (
     id TEXT PRIMARY KEY,
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     date TEXT NOT NULL,
+    tx_time TEXT,
     amount BIGINT NOT NULL, -- Stored as integer paise (₹1.00 = 100 paise)
     direction TEXT NOT NULL CHECK (direction IN ('credit', 'debit')),
     raw_description TEXT NOT NULL,
@@ -40,6 +57,9 @@ CREATE TABLE IF NOT EXISTS transactions (
     category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
     confidence DOUBLE PRECISION NOT NULL DEFAULT 1.0,
     review_status TEXT NOT NULL DEFAULT 'auto' CHECK (review_status IN ('auto', 'confirmed', 'needs_review', 'flagged')),
+    payment_status TEXT NOT NULL DEFAULT 'unknown' CHECK (payment_status IN ('success', 'failed', 'pending', 'unknown')),
+    purpose TEXT NOT NULL DEFAULT 'ordinary' CHECK (purpose IN ('ordinary', 'loan', 'repayment', 'shared_expense', 'gift', 'refund')),
+    import_batch_id TEXT REFERENCES import_batches(id) ON DELETE SET NULL,
     hash TEXT NOT NULL,
     fingerprint TEXT,
     bank_reference TEXT,
@@ -76,6 +96,12 @@ CREATE INDEX IF NOT EXISTS idx_transactions_user_bank_ref
 
 CREATE INDEX IF NOT EXISTS idx_transactions_user_date 
     ON transactions(user_id, date DESC);
+
+CREATE INDEX IF NOT EXISTS idx_transactions_user_import_batch
+    ON transactions(user_id, import_batch_id);
+
+CREATE INDEX IF NOT EXISTS idx_transactions_user_purpose
+    ON transactions(user_id, purpose);
 
 -- 5. ROW LEVEL SECURITY (RLS) CONFIGURATION
 -- Strict data isolation: each sibling can only read and mutate their own records
@@ -195,6 +221,7 @@ CREATE TABLE IF NOT EXISTS person_debts (
     reason TEXT,
     due_date TEXT,
     notes TEXT,
+    linked_transaction_id TEXT REFERENCES transactions(id) ON DELETE SET NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
     deleted BOOLEAN NOT NULL DEFAULT false
 );
@@ -204,6 +231,8 @@ CREATE TABLE IF NOT EXISTS expense_groups (
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     description TEXT,
+    is_collaborative BOOLEAN NOT NULL DEFAULT false,
+    invite_code TEXT,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
     deleted BOOLEAN NOT NULL DEFAULT false
 );
@@ -227,13 +256,38 @@ CREATE TABLE IF NOT EXISTS group_expenses (
     total_amount BIGINT NOT NULL CHECK (total_amount > 0),
     paid_by_member_id TEXT NOT NULL,
     paid_by_is_self BOOLEAN NOT NULL DEFAULT true,
-    split_mode TEXT NOT NULL DEFAULT 'equal' CHECK (split_mode IN ('equal', 'custom')),
+    split_mode TEXT NOT NULL DEFAULT 'equal' CHECK (split_mode IN ('equal', 'custom', 'percentage')),
     category_name TEXT NOT NULL DEFAULT 'Food & Dining',
     date TEXT NOT NULL,
     notes TEXT,
     linked_transaction_id TEXT REFERENCES transactions(id) ON DELETE SET NULL,
+    idempotency_key TEXT,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
     deleted BOOLEAN NOT NULL DEFAULT false
+);
+
+CREATE TABLE IF NOT EXISTS transaction_refund_links (
+    id TEXT PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    refund_transaction_id TEXT NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    original_transaction_id TEXT NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    refund_amount BIGINT NOT NULL CHECK (refund_amount > 0),
+    status TEXT NOT NULL DEFAULT 'suggested' CHECK (status IN ('suggested', 'confirmed', 'rejected')),
+    match_basis TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+    deleted BOOLEAN NOT NULL DEFAULT false
+);
+
+CREATE TABLE IF NOT EXISTS group_collaborators (
+    id TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL REFERENCES expense_groups(id) ON DELETE CASCADE,
+    owner_user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    member_user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('owner', 'member')),
+    status TEXT NOT NULL DEFAULT 'invited' CHECK (status IN ('invited', 'active', 'removed')),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+    deleted BOOLEAN NOT NULL DEFAULT false,
+    UNIQUE (group_id, member_user_id)
 );
 
 CREATE TABLE IF NOT EXISTS group_expense_splits (
@@ -261,13 +315,70 @@ CREATE TABLE IF NOT EXISTS debt_repayments (
     direction TEXT NOT NULL CHECK (direction IN ('received', 'paid')),
     date TEXT NOT NULL,
     notes TEXT,
+    linked_transaction_id TEXT REFERENCES transactions(id) ON DELETE SET NULL,
+    idempotency_key TEXT,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
     deleted BOOLEAN NOT NULL DEFAULT false
 );
 
+CREATE TABLE IF NOT EXISTS transaction_refund_links (
+    id TEXT PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    refund_transaction_id TEXT NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    original_transaction_id TEXT NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    refund_amount BIGINT NOT NULL CHECK (refund_amount > 0),
+    status TEXT NOT NULL DEFAULT 'suggested' CHECK (status IN ('suggested', 'confirmed', 'rejected')),
+    match_basis TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+    deleted BOOLEAN NOT NULL DEFAULT false
+);
+
+CREATE TABLE IF NOT EXISTS group_collaborators (
+    id TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL REFERENCES expense_groups(id) ON DELETE CASCADE,
+    owner_user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    member_user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('owner', 'member')),
+    status TEXT NOT NULL DEFAULT 'invited' CHECK (status IN ('invited', 'active', 'removed')),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+    deleted BOOLEAN NOT NULL DEFAULT false,
+    UNIQUE (group_id, member_user_id)
+);
+
+CREATE TABLE IF NOT EXISTS person_identifiers (
+    id TEXT PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    identifier_type TEXT NOT NULL CHECK (identifier_type IN ('upi_id', 'phone', 'account_ref', 'alias')),
+    identifier_value TEXT NOT NULL,
+    confirmed BOOLEAN NOT NULL DEFAULT true,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+    deleted BOOLEAN NOT NULL DEFAULT false
+);
+
+CREATE TABLE IF NOT EXISTS transaction_person_links (
+    id TEXT PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    transaction_id TEXT NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    confidence DOUBLE PRECISION NOT NULL DEFAULT 1.0,
+    match_basis TEXT,
+    status TEXT NOT NULL DEFAULT 'suggested' CHECK (status IN ('suggested', 'confirmed', 'rejected')),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+    deleted BOOLEAN NOT NULL DEFAULT false
+);
+
+CREATE INDEX IF NOT EXISTS idx_import_batches_user_updated ON import_batches(user_id, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_people_user_updated ON people(user_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_person_identifiers_user_updated ON person_identifiers(user_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_person_identifiers_person_id ON person_identifiers(person_id);
+CREATE INDEX IF NOT EXISTS idx_person_identifiers_lookup ON person_identifiers(user_id, identifier_type, identifier_value);
+CREATE INDEX IF NOT EXISTS idx_tx_person_links_user_updated ON transaction_person_links(user_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tx_person_links_tx_id ON transaction_person_links(transaction_id);
+CREATE INDEX IF NOT EXISTS idx_tx_person_links_person_id ON transaction_person_links(person_id);
 CREATE INDEX IF NOT EXISTS idx_person_debts_user_updated ON person_debts(user_id, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_person_debts_person_id ON person_debts(person_id);
+CREATE INDEX IF NOT EXISTS idx_person_debts_linked_tx ON person_debts(linked_transaction_id);
 CREATE INDEX IF NOT EXISTS idx_expense_groups_user_updated ON expense_groups(user_id, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_group_members_user_updated ON group_members(user_id, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_group_members_group_id ON group_members(group_id);
@@ -284,13 +395,22 @@ CREATE INDEX IF NOT EXISTS idx_debt_repayments_user_updated ON debt_repayments(u
 CREATE INDEX IF NOT EXISTS idx_debt_repayments_person_id ON debt_repayments(person_id);
 CREATE INDEX IF NOT EXISTS idx_debt_repayments_debt_id ON debt_repayments(debt_id);
 CREATE INDEX IF NOT EXISTS idx_debt_repayments_group_split_id ON debt_repayments(group_split_id);
+CREATE INDEX IF NOT EXISTS idx_debt_repayments_linked_tx ON debt_repayments(linked_transaction_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_repayments_user_idempotency ON debt_repayments(user_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_refund_links_user_updated ON transaction_refund_links(user_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_refund_links_refund_tx ON transaction_refund_links(refund_transaction_id);
+CREATE INDEX IF NOT EXISTS idx_group_collaborators_member ON group_collaborators(member_user_id, group_id);
 
 DO $$
 DECLARE
     tbl TEXT;
 BEGIN
     FOREACH tbl IN ARRAY ARRAY[
+        'import_batches',
+        'transaction_refund_links',
         'people',
+        'person_identifiers',
+        'transaction_person_links',
         'person_debts',
         'expense_groups',
         'group_members',
@@ -308,3 +428,12 @@ BEGIN
         );
     END LOOP;
 END $$;
+
+ALTER TABLE public.group_collaborators ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Collaborative group member isolation" ON public.group_collaborators;
+CREATE POLICY "Collaborative group member isolation"
+    ON public.group_collaborators
+    FOR ALL
+    TO authenticated
+    USING ((select auth.uid()) = owner_user_id OR (select auth.uid()) = member_user_id)
+    WITH CHECK ((select auth.uid()) = owner_user_id OR (select auth.uid()) = member_user_id);

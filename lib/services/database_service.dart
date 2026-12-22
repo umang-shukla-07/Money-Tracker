@@ -6,13 +6,17 @@ import '../models/transaction_model.dart';
 import 'categorizer.dart';
 
 class DatabaseService {
-  static const int schemaVersion = 8;
+  static const int schemaVersion = 10;
   static const String localProfileId = 'local_profile';
 
   /// All user-scoped synced tables in dependency-safe push order.
   static const List<String> userScopedTables = [
+    'import_batches',
     'transactions',
+    'transaction_refund_links',
     'people',
+    'person_identifiers',
+    'transaction_person_links',
     'expense_groups',
     'group_members',
     'person_debts',
@@ -84,8 +88,6 @@ class DatabaseService {
 
   Future<void> _createDB(Database db, int version) async {
     await createSchema(db);
-    // Seed Initial Transactions for offline trial
-    await _seedInitialData(db);
   }
 
   static Future<void> createSchema(Database db) async {
@@ -94,6 +96,7 @@ class DatabaseService {
         id TEXT PRIMARY KEY,
         user_id TEXT,
         date TEXT NOT NULL,
+        tx_time TEXT,
         amount INTEGER NOT NULL,
         direction TEXT NOT NULL,
         raw_description TEXT NOT NULL,
@@ -102,6 +105,9 @@ class DatabaseService {
         category_name TEXT NOT NULL,
         confidence REAL NOT NULL DEFAULT 1.0,
         review_status TEXT NOT NULL DEFAULT 'auto' CHECK (review_status IN ('auto', 'confirmed', 'needs_review', 'flagged')),
+        payment_status TEXT NOT NULL DEFAULT 'unknown' CHECK (payment_status IN ('success', 'failed', 'pending', 'unknown')),
+        purpose TEXT NOT NULL DEFAULT 'ordinary' CHECK (purpose IN ('ordinary', 'loan', 'repayment', 'shared_expense', 'gift', 'refund')),
+        import_batch_id TEXT,
         hash TEXT NOT NULL,
         fingerprint TEXT NOT NULL,
         bank_reference TEXT,
@@ -120,6 +126,12 @@ class DatabaseService {
     );
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_tx_user_bank_ref ON transactions(user_id, bank_reference);',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_tx_import_batch ON transactions(user_id, import_batch_id);',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_tx_purpose ON transactions(user_id, purpose);',
     );
 
     await db.execute('''
@@ -141,6 +153,8 @@ class DatabaseService {
     ''');
 
     await _createPeopleAndGroupsTables(db);
+    await _createBlueprintFoundationTables(db);
+    await _createStageCTables(db);
   }
 
   static Future<void> _createPeopleAndGroupsTables(Database db) async {
@@ -168,6 +182,7 @@ class DatabaseService {
         reason TEXT,
         due_date TEXT,
         notes TEXT,
+        linked_transaction_id TEXT,
         updated_at TEXT NOT NULL,
         deleted INTEGER NOT NULL DEFAULT 0,
         sync_enabled INTEGER NOT NULL DEFAULT 1
@@ -179,6 +194,8 @@ class DatabaseService {
         user_id TEXT,
         name TEXT NOT NULL,
         description TEXT,
+        is_collaborative INTEGER NOT NULL DEFAULT 0,
+        invite_code TEXT,
         updated_at TEXT NOT NULL,
         deleted INTEGER NOT NULL DEFAULT 0,
         sync_enabled INTEGER NOT NULL DEFAULT 1
@@ -244,6 +261,8 @@ class DatabaseService {
         direction TEXT NOT NULL CHECK (direction IN ('received', 'paid')),
         date TEXT NOT NULL,
         notes TEXT,
+        linked_transaction_id TEXT,
+        idempotency_key TEXT,
         updated_at TEXT NOT NULL,
         deleted INTEGER NOT NULL DEFAULT 0,
         sync_enabled INTEGER NOT NULL DEFAULT 1
@@ -255,6 +274,9 @@ class DatabaseService {
     );
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_debts_user_person ON person_debts(user_id, person_id);',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_debts_linked_tx ON person_debts(user_id, linked_transaction_id);',
     );
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_groups_user ON expense_groups(user_id);',
@@ -271,16 +293,111 @@ class DatabaseService {
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_repayments_user_person ON debt_repayments(user_id, person_id);',
     );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_repayments_linked_tx ON debt_repayments(user_id, linked_transaction_id);',
+    );
+  }
+
+  static Future<void> _createBlueprintFoundationTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS person_identifiers (
+        id TEXT PRIMARY KEY,
+        user_id TEXT,
+        person_id TEXT NOT NULL,
+        identifier_type TEXT NOT NULL CHECK (identifier_type IN ('upi_id', 'phone', 'account_ref', 'alias')),
+        identifier_value TEXT NOT NULL,
+        confirmed INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0,
+        sync_enabled INTEGER NOT NULL DEFAULT 1
+      );
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS transaction_person_links (
+        id TEXT PRIMARY KEY,
+        user_id TEXT,
+        transaction_id TEXT NOT NULL,
+        person_id TEXT NOT NULL,
+        confidence REAL NOT NULL DEFAULT 1.0,
+        match_basis TEXT,
+        status TEXT NOT NULL DEFAULT 'suggested' CHECK (status IN ('suggested', 'confirmed', 'rejected')),
+        updated_at TEXT NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0,
+        sync_enabled INTEGER NOT NULL DEFAULT 1
+      );
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS import_batches (
+        id TEXT PRIMARY KEY,
+        user_id TEXT,
+        file_name TEXT NOT NULL,
+        file_type TEXT NOT NULL,
+        bank_format TEXT,
+        source TEXT NOT NULL DEFAULT 'statement',
+        imported_count INTEGER NOT NULL DEFAULT 0,
+        duplicate_count INTEGER NOT NULL DEFAULT 0,
+        review_count INTEGER NOT NULL DEFAULT 0,
+        imported_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0,
+        sync_enabled INTEGER NOT NULL DEFAULT 1
+      );
+    ''');
+
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_person_id_user_person ON person_identifiers(user_id, person_id);',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_person_id_lookup ON person_identifiers(user_id, identifier_type, identifier_value);',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_tx_person_links_tx ON transaction_person_links(user_id, transaction_id);',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_tx_person_links_person ON transaction_person_links(user_id, person_id);',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_import_batches_user ON import_batches(user_id, imported_at);',
+    );
+  }
+
+  static Future<void> _createStageCTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS transaction_refund_links (
+        id TEXT PRIMARY KEY,
+        user_id TEXT,
+        refund_transaction_id TEXT NOT NULL,
+        original_transaction_id TEXT NOT NULL,
+        refund_amount INTEGER NOT NULL CHECK (refund_amount > 0),
+        status TEXT NOT NULL DEFAULT 'suggested' CHECK (status IN ('suggested', 'confirmed', 'rejected')),
+        match_basis TEXT,
+        updated_at TEXT NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0,
+        sync_enabled INTEGER NOT NULL DEFAULT 1
+      );
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_refund_links_user ON transaction_refund_links(user_id, refund_transaction_id);',
+    );
+    await db.execute(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_repayments_user_idempotency ON debt_repayments(user_id, idempotency_key) WHERE idempotency_key IS NOT NULL;',
+    );
   }
 
   Future<void> _onUpgradeDB(Database db, int oldVersion, int newVersion) async {
     await upgradeSchema(db, oldVersion, newVersion);
   }
 
-  static Future<Set<String>> _existingTransactionColumns(Database db) async {
-    final info = await db.rawQuery('PRAGMA table_info(transactions);');
+  static Future<Set<String>> _existingTableColumns(
+      Database db, String table) async {
+    final info = await db.rawQuery('PRAGMA table_info($table);');
     return info.map((c) => c['name'] as String?).whereType<String>().toSet();
   }
+
+  static Future<Set<String>> _existingTransactionColumns(Database db) =>
+      _existingTableColumns(db, 'transactions');
 
   static Future<void> upgradeSchema(
       Database db, int oldVersion, int newVersion) async {
@@ -442,172 +559,73 @@ class DatabaseService {
     if (oldVersion < 8 && newVersion >= 8) {
       await _createPeopleAndGroupsTables(db);
     }
-  }
-
-  Future<void> _seedInitialData(Database db) async {
-    final now = DateTime.now().toUtc().toIso8601String();
-    final sampleTxns = [
-      TransactionModel(
-        id: 'tx_01',
-        userId: localProfileId,
-        syncEnabled: false,
-        date: '2024-10-01',
-        amount: 21500000, // ₹2,15,000.00
-        direction: 'credit',
-        rawDescription: 'SALARY CREDIT - OCT 2024 - GOOGLE INDIA PVT LTD',
-        cleanMerchantName: 'Google India Pvt Ltd',
-        categoryName: 'Salary & Income',
-        confidence: 0.99,
-        reviewStatus: 'confirmed',
-        hash: 'hash_google_salary_oct24',
-        balance: 28540050,
-        bankFormat: 'HDFC',
-        updatedAt: now,
-      ),
-      TransactionModel(
-        id: 'tx_02',
-        date: '2024-10-02',
-        amount: 2500000, // ₹25,000.00
-        direction: 'debit',
-        rawDescription: 'ACH Dr-ZERODHA BROKING-MUTUAL FUND SIP 12345',
-        cleanMerchantName: 'Zerodha Mutual Fund SIP',
-        categoryName: 'Investments & SIP',
-        confidence: 0.98,
-        reviewStatus: 'confirmed',
-        hash: 'hash_zerodha_sip_oct24',
-        balance: 26040050,
-        bankFormat: 'HDFC',
-        updatedAt: now,
-      ),
-      TransactionModel(
-        id: 'tx_03',
-        date: '2024-10-03',
-        amount: 64250, // ₹642.50
-        direction: 'debit',
-        rawDescription: 'UPI/428381928391/Swiggy/swiggy@icici/Order 92831',
-        cleanMerchantName: 'Swiggy',
-        categoryName: 'Food & Dining',
-        confidence: 0.95,
-        reviewStatus: 'auto',
-        hash: 'hash_swiggy_oct24',
-        balance: 25975800,
-        bankFormat: 'HDFC',
-        updatedAt: now,
-      ),
-      TransactionModel(
-        id: 'tx_04',
-        date: '2024-10-04',
-        amount: 42000, // ₹420.00
-        direction: 'debit',
-        rawDescription: 'POS 421456XXXXXX1234 STARBUCKS BANGALORE IN',
-        cleanMerchantName: 'Starbucks Bangalore',
-        categoryName: 'Food & Dining',
-        confidence: 0.62,
-        reviewStatus: 'needs_review',
-        hash: 'hash_starbucks_oct24',
-        balance: 25933800,
-        bankFormat: 'HDFC',
-        updatedAt: now,
-      ),
-      TransactionModel(
-        id: 'tx_05',
-        date: '2024-10-05',
-        amount: 285000, // ₹2,850.00
-        direction: 'debit',
-        rawDescription: 'BILLDESK*BESCOM*ELECTRICITY 492019',
-        cleanMerchantName: 'BESCOM Electricity Bill',
-        categoryName: 'Bills & Utilities',
-        confidence: 0.96,
-        reviewStatus: 'confirmed',
-        hash: 'hash_bescom_oct24',
-        balance: 25648800,
-        bankFormat: 'HDFC',
-        updatedAt: now,
-      ),
-      TransactionModel(
-        id: 'tx_06',
-        date: '2024-10-06',
-        amount: 500000, // ₹5,000.00
-        direction: 'debit',
-        rawDescription: 'ATM-WDL-HDFC-INDIRANAGAR',
-        cleanMerchantName: 'ATM Cash Withdrawal',
-        categoryName: 'Other',
-        confidence: 0.88,
-        reviewStatus: 'auto',
-        hash: 'hash_atm_oct24',
-        balance: 25148800,
-        bankFormat: 'HDFC',
-        updatedAt: now,
-      ),
-      TransactionModel(
-        id: 'tx_07',
-        date: '2024-10-07',
-        amount: 38000, // ₹380.00
-        direction: 'debit',
-        rawDescription: 'UPI/428491829102/Uber/uber@axis/Trip 8192',
-        cleanMerchantName: 'Uber',
-        categoryName: 'Transport & Fuel',
-        confidence: 0.94,
-        reviewStatus: 'auto',
-        hash: 'hash_uber_oct24',
-        balance: 25110800,
-        bankFormat: 'HDFC',
-        updatedAt: now,
-      ),
-      TransactionModel(
-        id: 'tx_08',
-        date: '2024-10-08',
-        amount: 64900, // ₹649.00
-        direction: 'debit',
-        rawDescription: 'PAYU*NETFLIX*ENTERTAINMENT',
-        cleanMerchantName: 'Netflix',
-        categoryName: 'Entertainment',
-        confidence: 0.98,
-        reviewStatus: 'confirmed',
-        hash: 'hash_netflix_oct24',
-        balance: 25045900,
-        bankFormat: 'HDFC',
-        updatedAt: now,
-      ),
-      TransactionModel(
-        id: 'tx_09',
-        date: '2024-10-09',
-        amount: 124000, // ₹1,240.00
-        direction: 'debit',
-        rawDescription: 'UPI/429182910281/BLINKIT COMMERCE/PAYTM/Grocery',
-        cleanMerchantName: 'Blinkit Commerce',
-        categoryName: 'Food & Dining',
-        confidence: 0.91,
-        reviewStatus: 'auto',
-        hash: 'hash_blinkit_oct24',
-        balance: 24921900,
-        bankFormat: 'HDFC',
-        updatedAt: now,
-      ),
-      TransactionModel(
-        id: 'tx_10',
-        date: '2024-10-10',
-        amount: 350000, // ₹3,500.00
-        direction: 'credit',
-        rawDescription: 'NEFT-CR-AXIS000123-AMIT SHARMA-REFUND',
-        cleanMerchantName: 'Amit Sharma Refund',
-        categoryName: 'Salary & Income',
-        confidence: 0.54,
-        reviewStatus: 'needs_review',
-        hash: 'hash_refund_oct24',
-        balance: 25271900,
-        bankFormat: 'HDFC',
-        updatedAt: now,
-      ),
-    ];
-
-    for (final txn in sampleTxns) {
-      final scoped = txn.copyWith(userId: localProfileId, syncEnabled: false);
-      await db.insert(
-        'transactions',
-        scoped.toMap(),
-        conflictAlgorithm: ConflictAlgorithm.ignore,
+    if (oldVersion < 9 && newVersion >= 9) {
+      final txCols = await _existingTableColumns(db, 'transactions');
+      if (!txCols.contains('tx_time')) {
+        await db.execute('ALTER TABLE transactions ADD COLUMN tx_time TEXT;');
+      }
+      if (!txCols.contains('payment_status')) {
+        await db.execute(
+          "ALTER TABLE transactions ADD COLUMN payment_status TEXT NOT NULL DEFAULT 'unknown';",
+        );
+      }
+      if (!txCols.contains('purpose')) {
+        await db.execute(
+          "ALTER TABLE transactions ADD COLUMN purpose TEXT NOT NULL DEFAULT 'ordinary';",
+        );
+      }
+      if (!txCols.contains('import_batch_id')) {
+        await db.execute(
+          'ALTER TABLE transactions ADD COLUMN import_batch_id TEXT;',
+        );
+      }
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_tx_import_batch ON transactions(user_id, import_batch_id);',
       );
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_tx_purpose ON transactions(user_id, purpose);',
+      );
+
+      final debtCols = await _existingTableColumns(db, 'person_debts');
+      if (debtCols.isNotEmpty && !debtCols.contains('linked_transaction_id')) {
+        await db.execute(
+          'ALTER TABLE person_debts ADD COLUMN linked_transaction_id TEXT;',
+        );
+      }
+      final repayCols = await _existingTableColumns(db, 'debt_repayments');
+      if (repayCols.isNotEmpty && !repayCols.contains('linked_transaction_id')) {
+        await db.execute(
+          'ALTER TABLE debt_repayments ADD COLUMN linked_transaction_id TEXT;',
+        );
+      }
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_debts_linked_tx ON person_debts(user_id, linked_transaction_id);',
+      );
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_repayments_linked_tx ON debt_repayments(user_id, linked_transaction_id);',
+      );
+
+      await _createBlueprintFoundationTables(db);
+    }
+    if (oldVersion < 10 && newVersion >= 10) {
+      final groupCols = await _existingTableColumns(db, 'expense_groups');
+      if (groupCols.isNotEmpty && !groupCols.contains('is_collaborative')) {
+        await db.execute(
+          'ALTER TABLE expense_groups ADD COLUMN is_collaborative INTEGER NOT NULL DEFAULT 0;',
+        );
+      }
+      if (groupCols.isNotEmpty && !groupCols.contains('invite_code')) {
+        await db.execute(
+          'ALTER TABLE expense_groups ADD COLUMN invite_code TEXT;',
+        );
+      }
+      final repayCols = await _existingTableColumns(db, 'debt_repayments');
+      if (repayCols.isNotEmpty && !repayCols.contains('idempotency_key')) {
+        await db.execute(
+          'ALTER TABLE debt_repayments ADD COLUMN idempotency_key TEXT;',
+        );
+      }
+      await _createStageCTables(db);
     }
   }
 
@@ -1332,6 +1350,19 @@ class DatabaseService {
     );
 
     await db.transaction((txn) async {
+      // Idempotency guard (Blueprint §5.10): prevent duplicate settlement mutations
+      if (scoped.idempotencyKey != null &&
+          scoped.idempotencyKey!.trim().isNotEmpty) {
+        final existing = await txn.query(
+          'debt_repayments',
+          columns: ['id'],
+          where: 'user_id = ? AND idempotency_key = ? AND deleted = 0',
+          whereArgs: [ownerId, scoped.idempotencyKey!.trim()],
+          limit: 1,
+        );
+        if (existing.isNotEmpty) return;
+      }
+
       await txn.insert(
         'debt_repayments',
         scoped.toMap(),
@@ -1528,6 +1559,279 @@ class DatabaseService {
         );
       }
     });
+  }
+
+  // --- Stage A: Person Identifiers, Transaction-Person Links & Import Batches ---
+
+  Future<void> updateTransactionClassification({
+    required String id,
+    String? purpose,
+    String? paymentStatus,
+    String? txTime,
+    String? notes,
+    String? userId,
+  }) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId);
+    final updates = <String, dynamic>{
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    };
+    if (purpose != null) {
+      updates['purpose'] = TransactionPurposes.normalizeOrFallback(purpose);
+    }
+    if (paymentStatus != null) {
+      updates['payment_status'] =
+          PaymentStatuses.normalizeOrFallback(paymentStatus);
+    }
+    if (txTime != null) {
+      updates['tx_time'] = txTime;
+    }
+    if (notes != null) {
+      updates['notes'] = notes;
+    }
+    await db.update(
+      'transactions',
+      updates,
+      where: 'id = ? AND user_id = ? AND deleted = 0',
+      whereArgs: [id, ownerId],
+    );
+  }
+
+  Future<List<PersonIdentifier>> getPersonIdentifiers({
+    String? userId,
+    String? personId,
+  }) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId);
+    final where = personId != null
+        ? 'deleted = 0 AND user_id = ? AND person_id = ?'
+        : 'deleted = 0 AND user_id = ?';
+    final args = personId != null ? [ownerId, personId] : [ownerId];
+    final rows = await db.query(
+      'person_identifiers',
+      where: where,
+      whereArgs: args,
+      orderBy: 'updated_at DESC',
+    );
+    return rows.map(PersonIdentifier.fromMap).toList();
+  }
+
+  Future<void> upsertPersonIdentifier(
+    PersonIdentifier identifier, {
+    String? userId,
+  }) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId ?? identifier.userId);
+    final scoped = identifier.copyWith(
+      userId: ownerId,
+      syncEnabled: ownerId != localProfileId,
+    );
+    await db.insert(
+      'person_identifiers',
+      scoped.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> softDeletePersonIdentifier(
+    String identifierId, {
+    String? userId,
+  }) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId);
+    await db.update(
+      'person_identifiers',
+      {
+        'deleted': 1,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      },
+      where: 'id = ? AND user_id = ?',
+      whereArgs: [identifierId, ownerId],
+    );
+  }
+
+  Future<List<TransactionPersonLink>> getTransactionPersonLinks({
+    String? userId,
+    String? transactionId,
+    String? personId,
+  }) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId);
+    final clauses = <String>['deleted = 0', 'user_id = ?'];
+    final args = <dynamic>[ownerId];
+    if (transactionId != null) {
+      clauses.add('transaction_id = ?');
+      args.add(transactionId);
+    }
+    if (personId != null) {
+      clauses.add('person_id = ?');
+      args.add(personId);
+    }
+    final rows = await db.query(
+      'transaction_person_links',
+      where: clauses.join(' AND '),
+      whereArgs: args,
+      orderBy: 'updated_at DESC',
+    );
+    return rows.map(TransactionPersonLink.fromMap).toList();
+  }
+
+  Future<void> upsertTransactionPersonLink(
+    TransactionPersonLink link, {
+    String? userId,
+  }) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId ?? link.userId);
+    final scoped = link.copyWith(
+      userId: ownerId,
+      syncEnabled: ownerId != localProfileId,
+    );
+    await db.insert(
+      'transaction_person_links',
+      scoped.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> updateTransactionPersonLinkStatus({
+    required String linkId,
+    required String status,
+    String? userId,
+  }) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId);
+    await db.update(
+      'transaction_person_links',
+      {
+        'status': PersonLinkStatuses.normalizeOrFallback(status),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      },
+      where: 'id = ? AND user_id = ? AND deleted = 0',
+      whereArgs: [linkId, ownerId],
+    );
+  }
+
+  Future<List<ImportBatch>> getImportBatches({String? userId}) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId);
+    final rows = await db.query(
+      'import_batches',
+      where: 'deleted = 0 AND user_id = ?',
+      whereArgs: [ownerId],
+      orderBy: 'imported_at DESC',
+    );
+    return rows.map(ImportBatch.fromMap).toList();
+  }
+
+  Future<void> insertImportBatch(
+    ImportBatch batch, {
+    String? userId,
+  }) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId ?? batch.userId);
+    final scoped = batch.copyWith(
+      userId: ownerId,
+      syncEnabled: ownerId != localProfileId,
+    );
+    await db.insert(
+      'import_batches',
+      scoped.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> linkDebtToTransaction({
+    required String debtId,
+    required String? transactionId,
+    String? userId,
+  }) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId);
+    await db.update(
+      'person_debts',
+      {
+        'linked_transaction_id': transactionId,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      },
+      where: 'id = ? AND user_id = ? AND deleted = 0',
+      whereArgs: [debtId, ownerId],
+    );
+  }
+
+  Future<void> linkRepaymentToTransaction({
+    required String repaymentId,
+    required String? transactionId,
+    String? userId,
+  }) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId);
+    await db.update(
+      'debt_repayments',
+      {
+        'linked_transaction_id': transactionId,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      },
+      where: 'id = ? AND user_id = ? AND deleted = 0',
+      whereArgs: [repaymentId, ownerId],
+    );
+  }
+
+  // --- Stage C: Refund Links & Reminder Dismissals ---
+
+  Future<List<TransactionRefundLink>> getRefundLinks({String? userId}) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId);
+    final rows = await db.query(
+      'transaction_refund_links',
+      where: 'deleted = 0 AND user_id = ?',
+      whereArgs: [ownerId],
+      orderBy: 'updated_at DESC',
+    );
+    return rows.map(TransactionRefundLink.fromMap).toList();
+  }
+
+  Future<void> upsertRefundLink(
+    TransactionRefundLink link, {
+    String? userId,
+  }) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId ?? link.userId);
+    final scoped = link.copyWith(
+      userId: ownerId,
+      syncEnabled: ownerId != localProfileId,
+    );
+    await db.insert(
+      'transaction_refund_links',
+      scoped.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<Set<String>> getDismissedReminderIds({String? userId}) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId);
+    final prefix = 'rem_${ownerId}_';
+    final rows = await db.query(
+      'sync_meta',
+      where: 'key LIKE ?',
+      whereArgs: ['$prefix%'],
+    );
+    return rows
+        .map((r) => (r['key'] as String).substring(prefix.length))
+        .toSet();
+  }
+
+  Future<void> dismissReminder(String reminderId, {String? userId}) async {
+    final db = await database;
+    final ownerId = resolveOwnerId(userId);
+    await db.insert(
+      'sync_meta',
+      {
+        'key': 'rem_${ownerId}_$reminderId',
+        'value': DateTime.now().toUtc().toIso8601String(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
   }
 
   // --- Generic Table Helpers for Multi-Table Cloud Sync ---

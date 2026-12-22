@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../models/transaction_model.dart';
 import '../providers/finance_provider.dart';
 import '../services/ooxml_decryptor.dart';
 import '../services/statement_parser.dart';
@@ -180,18 +181,19 @@ class _UploadScreenState extends State<UploadScreen> {
         return;
       }
 
-      final (bytes, ext) = await _readPickedFileBytes(result.files.single);
+      final picked = result.files.single;
+      final (bytes, ext) = await _readPickedFileBytes(picked);
       if (!mounted) return;
 
       final finance = context.read<FinanceProvider>();
       final format = _getBankFormat(_selectedBank);
       String? password;
       String? wrongHint;
-      Map<String, int>? stats;
+      List<TransactionModel>? parsed;
 
       while (true) {
         try {
-          stats = await finance.importStatementBytes(
+          parsed = await finance.previewStatementBytes(
             bytes: bytes,
             extension: ext,
             format: format,
@@ -229,6 +231,28 @@ class _UploadScreenState extends State<UploadScreen> {
       }
 
       if (!mounted) return;
+      final approved = await _showImportPreviewSheet(
+        fileName: picked.name,
+        parsed: parsed,
+      );
+      if (approved != true) {
+        if (mounted) {
+          setState(() {
+            _isError = false;
+            _statusMessage =
+                'Import preview canceled. No transactions were saved.';
+          });
+        }
+        return;
+      }
+
+      final stats = await finance.commitPreviewedImport(
+        parsed,
+        fileName: picked.name,
+        fileType: ext.isEmpty ? 'unknown' : ext,
+      );
+
+      if (!mounted) return;
       final total = stats['total'] ?? 0;
       final imported = stats['imported'] ?? 0;
       final duplicates = stats['duplicates'] ?? 0;
@@ -262,6 +286,118 @@ class _UploadScreenState extends State<UploadScreen> {
         setState(() => _isProcessing = false);
       }
     }
+  }
+
+  Future<bool?> _showImportPreviewSheet({
+    required String fileName,
+    required List<TransactionModel> parsed,
+  }) {
+    final bank = parsed.first.bankFormat ?? 'Statement';
+    final credits = parsed.where((t) => t.isCredit).length;
+    final debits = parsed.where((t) => t.isDebit).length;
+    final needsReview = parsed
+        .where((t) => t.reviewStatus == ReviewStatuses.needsReview)
+        .length;
+
+    return showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Statement Preview',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '$fileName • $bank • ${parsed.length} rows ($credits incoming, $debits outgoing${needsReview > 0 ? ', $needsReview review' : ''})',
+                style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+              ),
+              const SizedBox(height: 12),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 240),
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: parsed.length > 8 ? 8 : parsed.length,
+                  separatorBuilder: (_, __) => const Divider(height: 10),
+                  itemBuilder: (_, idx) {
+                    final t = parsed[idx];
+                    return Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                t.cleanMerchantName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600),
+                              ),
+                              Text(
+                                '${t.date}${t.txTime != null ? ' ${t.txTime}' : ''} • ${t.paymentStatus}',
+                                style: const TextStyle(
+                                    fontSize: 10.5, color: AppTheme.textFaint),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Text(
+                          t.formattedAmount,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontFamily: 'monospace',
+                            fontWeight: FontWeight.bold,
+                            color:
+                                t.isCredit ? AppTheme.income : AppTheme.expense,
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('Cancel'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.primary,
+                        foregroundColor: Colors.black,
+                      ),
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: Text(
+                        'Save ${parsed.length}',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _confirmAndLoadDemoData() async {

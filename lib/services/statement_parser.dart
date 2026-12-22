@@ -5,6 +5,60 @@ import 'package:csv/csv.dart';
 import '../models/transaction_model.dart';
 import 'categorizer.dart';
 
+class TransactionTimeExtractor {
+  /// Extracts `HH:mm:ss` when present in a date/timestamp cell, explicit time cell, or narration.
+  static String? extractTime({
+    String? rawDate,
+    String? explicitTime,
+    required String rawNarration,
+  }) {
+    final candidates = [
+      if (explicitTime != null && explicitTime.trim().isNotEmpty) explicitTime,
+      if (rawDate != null && rawDate.trim().isNotEmpty) rawDate,
+      rawNarration,
+    ];
+    final timePattern =
+        RegExp(r'\b([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?\s*(AM|PM)?\b', caseSensitive: false);
+    for (final text in candidates) {
+      final m = timePattern.firstMatch(text);
+      if (m == null) continue;
+      int hour = int.parse(m.group(1)!);
+      final minute = int.parse(m.group(2)!);
+      final sec = int.tryParse(m.group(3) ?? '0') ?? 0;
+      final meridiem = m.group(4)?.toUpperCase();
+      if (meridiem == 'PM' && hour < 12) hour += 12;
+      if (meridiem == 'AM' && hour == 12) hour = 0;
+      if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59 && sec >= 0 && sec <= 59) {
+        return '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}:${sec.toString().padLeft(2, '0')}';
+      }
+    }
+    return null;
+  }
+}
+
+class TransactionStatusExtractor {
+  /// Extracts payment status conservatively per Blueprint §3.7:
+  /// uses explicit status column when present, or detects failure/pending markers in narration;
+  /// otherwise returns `PaymentStatuses.unknown`.
+  static String extract({
+    String? explicitStatus,
+    required String rawNarration,
+  }) {
+    if (explicitStatus != null && explicitStatus.trim().isNotEmpty) {
+      return PaymentStatuses.normalizeOrFallback(explicitStatus);
+    }
+    final upper = rawNarration.toUpperCase();
+    if (RegExp(r'\b(FAILED|DECLINED|BOUNCED|REJECTED|UNSUCCESSFUL)\b')
+        .hasMatch(upper)) {
+      return PaymentStatuses.failed;
+    }
+    if (RegExp(r'\b(PENDING|IN PROGRESS|PROCESSING)\b').hasMatch(upper)) {
+      return PaymentStatuses.pending;
+    }
+    return PaymentStatuses.unknown;
+  }
+}
+
 class UuidGenerator {
   static final Random _random = Random.secure();
 
@@ -179,7 +233,18 @@ class IndianDateParser {
   /// and ISO YYYY-MM-DD (or YYYY/MM/DD) into standardized ISO 'YYYY-MM-DD'.
   static String? parseToIso(dynamic raw) {
     if (raw == null) return null;
-    final str = raw.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+    var str = raw.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (str.isEmpty) return null;
+    // Strip optional trailing timestamp (e.g. '2026-04-10 14:35:20' or '11/04/2026 09:10 AM')
+    str = str
+        .replaceFirst(
+          RegExp(
+            r'(?:[T\s]+(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:\s*(?:AM|PM))?)$',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .trim();
     if (str.isEmpty) return null;
 
     // Already ISO YYYY-MM-DD or YYYY/MM/DD
@@ -753,6 +818,20 @@ class StatementParserService {
       direction: direction,
     );
 
+    final explicitTime =
+        _getCell(row, headers, ['time', 'txn time', 'transaction time']);
+    final explicitStatus = _getCell(
+        row, headers, ['status', 'payment status', 'txn status', 'state']);
+    final txTime = TransactionTimeExtractor.extractTime(
+      rawDate: rawDate,
+      explicitTime: explicitTime,
+      rawNarration: rawDesc,
+    );
+    final paymentStatus = TransactionStatusExtractor.extract(
+      explicitStatus: explicitStatus,
+      rawNarration: rawDesc,
+    );
+
     final fingerprint = DeduplicationService.generateFingerprint(
       date: isoDate,
       direction: direction,
@@ -767,6 +846,8 @@ class StatementParserService {
     return TransactionModel(
       id: UuidGenerator.v4(),
       date: isoDate,
+      txTime: txTime,
+      paymentStatus: paymentStatus,
       amount: amount,
       direction: direction,
       rawDescription: rawDesc,
