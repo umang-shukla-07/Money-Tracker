@@ -474,6 +474,16 @@ class TransactionsScreen extends StatelessWidget {
                     ],
                   ),
                 ),
+              ] else ...[
+                const SizedBox(height: 8),
+                const Text(
+                  'Ref: Not available',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontFamily: 'monospace',
+                    color: AppTheme.textFaint,
+                  ),
+                ),
               ],
               if (linkedNames.isNotEmpty) ...[
                 const SizedBox(height: 8),
@@ -564,6 +574,23 @@ class TransactionsScreen extends StatelessWidget {
                 width: double.infinity,
                 child: OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
+                    foregroundColor: AppTheme.warning,
+                    side: const BorderSide(color: AppTheme.warning),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _showCreateDebtFromTxDialog(context, finance, t);
+                  },
+                  icon: const Icon(Icons.handshake_outlined, size: 18),
+                  label: const Text('Create Loan / Borrowed Record'),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
                     foregroundColor: AppTheme.primary,
                     side: const BorderSide(color: AppTheme.primary),
                     padding: const EdgeInsets.symmetric(vertical: 12),
@@ -600,6 +627,156 @@ class TransactionsScreen extends StatelessWidget {
               ),
             ],
           ),
+        );
+      },
+    );
+  }
+
+  static void _showCreateDebtFromTxDialog(
+    BuildContext context,
+    FinanceProvider finance,
+    TransactionModel t,
+  ) {
+    final nameCtrl = TextEditingController(
+      text: finance.people.isNotEmpty ? '' : t.cleanMerchantName,
+    );
+    final reasonCtrl = TextEditingController(text: t.cleanMerchantName);
+    final dueCtrl = TextEditingController();
+    String? selectedPersonId =
+        finance.people.isNotEmpty ? finance.people.first.id : null;
+    String direction =
+        t.isDebit ? DebtDirections.lent : DebtDirections.borrowed;
+
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              backgroundColor: AppTheme.surface,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16)),
+              title: Text(
+                'Create Loan Record (${formatInrPaise(t.amount)})',
+                style:
+                    const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ChoiceChip(
+                            label: const Center(child: Text('Lent')),
+                            selected: direction == DebtDirections.lent,
+                            onSelected: (_) => setDialogState(
+                                () => direction = DebtDirections.lent),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: ChoiceChip(
+                            label: const Center(child: Text('Borrowed')),
+                            selected: direction == DebtDirections.borrowed,
+                            onSelected: (_) => setDialogState(
+                                () => direction = DebtDirections.borrowed),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    if (finance.people.isNotEmpty) ...[
+                      DropdownButtonFormField<String>(
+                        value: selectedPersonId,
+                        dropdownColor: AppTheme.surface,
+                        decoration: const InputDecoration(
+                          labelText: 'Person',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: finance.people
+                            .map((p) => DropdownMenuItem(
+                                value: p.id, child: Text(p.name)))
+                            .toList(),
+                        onChanged: (v) =>
+                            setDialogState(() => selectedPersonId = v),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    TextField(
+                      controller: nameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Or New Person Name',
+                        hintText: 'e.g. Rahul Sharma',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: reasonCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Reason / Note',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: dueCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Due Date (optional YYYY-MM-DD)',
+                        hintText: '2026-12-31',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancel',
+                      style: TextStyle(color: AppTheme.textMuted)),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.primary,
+                    foregroundColor: Colors.black,
+                  ),
+                  onPressed: () async {
+                    final newName = nameCtrl.text.trim();
+                    String? targetName;
+                    if (newName.isNotEmpty) {
+                      targetName = newName;
+                    } else if (selectedPersonId != null) {
+                      targetName = finance.people
+                          .firstWhere((p) => p.id == selectedPersonId)
+                          .name;
+                    }
+                    if (targetName == null || targetName.isEmpty) return;
+
+                    Navigator.pop(ctx);
+                    await finance.createDebtFromTransaction(
+                      transaction: t,
+                      personName: targetName,
+                      direction: direction,
+                      reason: reasonCtrl.text.trim(),
+                      dueDate: dueCtrl.text.trim(),
+                    );
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                              'Created ${direction == DebtDirections.lent ? 'lent' : 'borrowed'} obligation for $targetName.'),
+                        ),
+                      );
+                    }
+                  },
+                  child: const Text('Save Loan'),
+                ),
+              ],
+            );
+          },
         );
       },
     );

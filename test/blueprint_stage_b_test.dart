@@ -60,7 +60,8 @@ class _StageBUiFinanceProvider extends FinanceProvider {
 void main() {
   group('Blueprint Stage B — People Insights, Identity Matching & Reports', () {
     test('Parser extracts txTime and conservative paymentStatus', () {
-      const csv = '''Transaction_Date,Details,Spent,Received,Account_Balance,Status
+      const csv =
+          '''Transaction_Date,Details,Spent,Received,Account_Balance,Status
 2026-04-10 14:35:20,UPI/428381928391/Rahul/rahul@okaxis,500.00,,,FAILED
 2026-04-11 09:10 AM,UPI/428381928392/Priya/priya@okicici,,1200.00,,SUCCESS
 2026-04-12,UPI/428381928393/Aman,300.00,,,''';
@@ -124,9 +125,8 @@ void main() {
         existingLinks: const [],
       );
 
-      final priyaMatch = candidates
-          .where((c) => c.transaction.id == 'tx_upi_priya')
-          .single;
+      final priyaMatch =
+          candidates.where((c) => c.transaction.id == 'tx_upi_priya').single;
       expect(priyaMatch.person.id, 'p_p1');
       expect(priyaMatch.confidence, greaterThan(0.9));
       expect(priyaMatch.toSuggestedLink().status, PersonLinkStatuses.suggested);
@@ -265,13 +265,40 @@ void main() {
       expect(report.netTransferPaise, -300000);
       expect(report.receivedCount, 1);
       expect(report.sentCount, 2); // failed appears in table but not total
+      expect(report.averageReceivedPaise, 200000);
+      expect(report.averageSentPaise, 500000);
+      expect(report.monthlyBreakdown.length, 1);
+      expect(report.monthlyBreakdown.first.month, '2026-04');
+      expect(report.busiestDate, isNotNull);
+      expect(report.overallConclusion, contains('Rahul Sharma'));
+      expect(report.overallConclusion, contains('₹5,000.00'));
+      expect(report.overallConclusion, contains('₹2,000.00'));
       expect(report.balanceSummary.netOwedToYou, 300000);
+
+      // Verify status, minAmount, and reference filtering
+      final filteredReport = PersonIdentityService.buildPersonReport(
+        person: rahul,
+        identifiers: identifiers,
+        links: links,
+        transactions: txns,
+        debts: debts,
+        repayments: const [],
+        groupExpenses: const [],
+        groupSplits: const [],
+        statusFilter: PaymentStatuses.success,
+        minAmountPaise: 300000,
+        searchRefQuery: '11223344',
+      );
+      expect(filteredReport.receivedCount, 0);
+      expect(filteredReport.sentCount, 1);
+      expect(filteredReport.sentTransactions.first.id, 't_sent');
 
       final csv = PersonReportService.generateCsv(
         report,
         maskSensitiveIdentifiers: true,
       );
       expect(csv, contains('LedgerLens Person-Wise Statement'));
+      expect(csv, contains('Overall Conclusion'));
       expect(csv, contains('RECEIVED'));
       expect(csv, contains('SENT'));
       expect(csv, contains('********5544'));

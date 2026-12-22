@@ -10,6 +10,7 @@ import '../services/person_identity_service.dart';
 import '../services/person_report_service.dart';
 import '../services/statement_parser.dart';
 import '../theme/app_theme.dart';
+import 'transactions_screen.dart';
 
 class PeopleScreen extends StatefulWidget {
   final int initialSegment;
@@ -249,12 +250,48 @@ class _PeopleScreenState extends State<PeopleScreen> {
     final txById = {for (final t in finance.allTransactions) t.id: t};
 
     final q = _searchQuery.trim().toLowerCase();
+    final Map<String, Set<String>> refsByPersonId = {};
+    if (q.isNotEmpty) {
+      for (final link in finance.transactionPersonLinks) {
+        if (link.deleted) continue;
+        final tx = txById[link.transactionId];
+        final ref = tx?.bankReference?.trim().toLowerCase();
+        if (ref != null && ref.isNotEmpty) {
+          refsByPersonId.putIfAbsent(link.personId, () => {}).add(ref);
+        }
+      }
+      for (final d in finance.personDebts) {
+        if (d.deleted || d.linkedTransactionId == null) continue;
+        final ref =
+            txById[d.linkedTransactionId!]?.bankReference?.trim().toLowerCase();
+        if (ref != null && ref.isNotEmpty) {
+          refsByPersonId.putIfAbsent(d.personId, () => {}).add(ref);
+        }
+      }
+      for (final r in finance.debtRepayments) {
+        if (r.deleted || r.linkedTransactionId == null) continue;
+        final ref =
+            txById[r.linkedTransactionId!]?.bankReference?.trim().toLowerCase();
+        if (ref != null && ref.isNotEmpty) {
+          refsByPersonId.putIfAbsent(r.personId, () => {}).add(ref);
+        }
+      }
+    }
+
     final filteredSummaries = summary.personSummaries.where((p) {
       if (q.isEmpty) return true;
       if (p.person.name.toLowerCase().contains(q)) return true;
       if (p.person.phone?.toLowerCase().contains(q) ?? false) return true;
+      if (p.person.notes?.toLowerCase().contains(q) ?? false) return true;
       final ids = finance.identifiersForPerson(p.person.id);
-      return ids.any((id) => id.identifierValue.toLowerCase().contains(q));
+      if (ids.any((id) => id.identifierValue.toLowerCase().contains(q))) {
+        return true;
+      }
+      final refs = refsByPersonId[p.person.id];
+      if (refs != null && refs.any((ref) => ref.contains(q))) {
+        return true;
+      }
+      return false;
     }).toList();
 
     return Column(
@@ -563,7 +600,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
           onChanged: (v) => setState(() => _searchQuery = v),
           style: const TextStyle(fontSize: 13),
           decoration: InputDecoration(
-            hintText: 'Search person by name, phone, or UPI ID...',
+            hintText: 'Search name, phone, UPI ID, or UTR...',
             hintStyle:
                 const TextStyle(fontSize: 12.5, color: AppTheme.textFaint),
             prefixIcon:
@@ -1160,7 +1197,14 @@ class _PeopleScreenState extends State<PeopleScreen> {
 
   void _showPersonProfileSheet(PersonBalanceSummary summary) {
     String directionFilter = 'all';
+    String purposeFilter = 'all';
+    String statusFilter = 'all';
+    int? minAmountPaise;
+    String? startDate;
+    String? endDate;
     bool maskIds = false;
+    bool expandReceived = false;
+    bool expandSent = false;
 
     showModalBottomSheet(
       context: context,
@@ -1175,7 +1219,12 @@ class _PeopleScreenState extends State<PeopleScreen> {
             final liveFinance = ctx.watch<FinanceProvider>();
             final report = liveFinance.buildPersonInsightsReport(
               summary.person.id,
+              startDate: startDate,
+              endDate: endDate,
               directionFilter: directionFilter,
+              purposeFilter: purposeFilter,
+              statusFilter: statusFilter,
+              minAmountPaise: minAmountPaise,
             );
             final identifiers =
                 liveFinance.identifiersForPerson(summary.person.id);
@@ -1285,7 +1334,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
                         ),
                       ),
                       const SizedBox(height: 12),
-                      // Direction Filters & Privacy Export Controls
+                      // Direction, Date Range, Purpose, Status, Amount & Privacy Controls
                       Wrap(
                         spacing: 6,
                         runSpacing: 6,
@@ -1308,6 +1357,111 @@ class _PeopleScreenState extends State<PeopleScreen> {
                             selected: directionFilter == 'debit',
                             onSelected: (_) =>
                                 setSheetState(() => directionFilter = 'debit'),
+                          ),
+                          ActionChip(
+                            avatar: const Icon(Icons.date_range, size: 14),
+                            label: Text(
+                              startDate != null && endDate != null
+                                  ? '$startDate → $endDate'
+                                  : 'All Dates',
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                            onPressed: () async {
+                              final range = await showDateRangePicker(
+                                context: ctx,
+                                firstDate: DateTime(2020),
+                                lastDate:
+                                    DateTime.now().add(const Duration(days: 1)),
+                              );
+                              if (range != null) {
+                                String fmt(DateTime d) =>
+                                    '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+                                setSheetState(() {
+                                  startDate = fmt(range.start);
+                                  endDate = fmt(range.end);
+                                });
+                              }
+                            },
+                          ),
+                          if (startDate != null || endDate != null)
+                            ActionChip(
+                              label: const Text('Clear Dates',
+                                  style: TextStyle(fontSize: 11)),
+                              onPressed: () => setSheetState(() {
+                                startDate = null;
+                                endDate = null;
+                              }),
+                            ),
+                          PopupMenuButton<String>(
+                            onSelected: (v) =>
+                                setSheetState(() => purposeFilter = v),
+                            itemBuilder: (_) => const [
+                              PopupMenuItem(
+                                  value: 'all', child: Text('All Purposes')),
+                              PopupMenuItem(
+                                  value: 'ordinary', child: Text('Ordinary')),
+                              PopupMenuItem(value: 'loan', child: Text('Loan')),
+                              PopupMenuItem(
+                                  value: 'repayment', child: Text('Repayment')),
+                              PopupMenuItem(
+                                  value: 'shared_expense',
+                                  child: Text('Shared Expense')),
+                              PopupMenuItem(value: 'gift', child: Text('Gift')),
+                              PopupMenuItem(
+                                  value: 'refund', child: Text('Refund')),
+                            ],
+                            child: Chip(
+                              label: Text(
+                                purposeFilter == 'all'
+                                    ? 'Purpose ▾'
+                                    : purposeFilter,
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                            ),
+                          ),
+                          PopupMenuButton<String>(
+                            onSelected: (v) =>
+                                setSheetState(() => statusFilter = v),
+                            itemBuilder: (_) => const [
+                              PopupMenuItem(
+                                  value: 'all', child: Text('All Statuses')),
+                              PopupMenuItem(
+                                  value: 'success', child: Text('Success')),
+                              PopupMenuItem(
+                                  value: 'failed', child: Text('Failed')),
+                              PopupMenuItem(
+                                  value: 'pending', child: Text('Pending')),
+                              PopupMenuItem(
+                                  value: 'unknown', child: Text('Unknown')),
+                            ],
+                            child: Chip(
+                              label: Text(
+                                statusFilter == 'all'
+                                    ? 'Status ▾'
+                                    : statusFilter,
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                            ),
+                          ),
+                          PopupMenuButton<int?>(
+                            onSelected: (v) =>
+                                setSheetState(() => minAmountPaise = v),
+                            itemBuilder: (_) => const [
+                              PopupMenuItem<int?>(
+                                  value: null, child: Text('Any Amount')),
+                              PopupMenuItem<int?>(
+                                  value: 50000, child: Text('≥ ₹500')),
+                              PopupMenuItem<int?>(
+                                  value: 100000, child: Text('≥ ₹1,000')),
+                            ],
+                            child: Chip(
+                              label: Text(
+                                minAmountPaise == null
+                                    ? 'Amount ▾'
+                                    : '≥ ${formatInrPaise(minAmountPaise!)}',
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                            ),
                           ),
                           Row(
                             mainAxisSize: MainAxisSize.min,
@@ -1376,6 +1530,62 @@ class _PeopleScreenState extends State<PeopleScreen> {
                           ),
                         ],
                       ),
+                      if (report.monthlyBreakdown.isNotEmpty) ...[
+                        const SizedBox(height: 14),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppTheme.surfaceSubtle,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: AppTheme.border),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'TIMELINE & TRENDS',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppTheme.textMuted,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                'Avg Received: ${formatInrPaise(report.averageReceivedPaise)} • Avg Sent: ${formatInrPaise(report.averageSentPaise)}${report.busiestDate != null ? ' • Busiest: ${report.busiestDate} (${report.busiestDateCount}x)' : ''}',
+                                style: const TextStyle(
+                                    fontSize: 11.5,
+                                    color: AppTheme.textPrimary),
+                              ),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: report.monthlyBreakdown
+                                    .take(4)
+                                    .map((m) => Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 8, vertical: 5),
+                                          decoration: BoxDecoration(
+                                            color: AppTheme.surface,
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                            border: Border.all(
+                                                color: AppTheme.border),
+                                          ),
+                                          child: Text(
+                                            '${m.month}: +${formatInrPaise(m.receivedPaise)} / -${formatInrPaise(m.sentPaise)} (${m.count})',
+                                            style: const TextStyle(
+                                                fontSize: 10.5,
+                                                fontFamily: 'monospace'),
+                                          ),
+                                        ))
+                                    .toList(),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       if (report.receivedTransactions.isNotEmpty) ...[
                         const SizedBox(height: 16),
                         Text(
@@ -1386,8 +1596,24 @@ class _PeopleScreenState extends State<PeopleScreen> {
                               color: AppTheme.income),
                         ),
                         const SizedBox(height: 6),
-                        ...report.receivedTransactions
-                            .map((t) => _buildReportTxTile(t, maskIds)),
+                        ...(expandReceived
+                                ? report.receivedTransactions
+                                : report.receivedTransactions.take(4))
+                            .map((t) => _buildReportTxTile(ctx, t, maskIds)),
+                        if (report.receivedTransactions.length > 4)
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton(
+                              onPressed: () => setSheetState(
+                                  () => expandReceived = !expandReceived),
+                              child: Text(
+                                expandReceived
+                                    ? 'Show fewer received'
+                                    : 'Show ${report.receivedTransactions.length - 4} more received...',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                          ),
                       ],
                       if (report.sentTransactions.isNotEmpty) ...[
                         const SizedBox(height: 16),
@@ -1399,8 +1625,54 @@ class _PeopleScreenState extends State<PeopleScreen> {
                               color: AppTheme.expense),
                         ),
                         const SizedBox(height: 6),
-                        ...report.sentTransactions
-                            .map((t) => _buildReportTxTile(t, maskIds)),
+                        ...(expandSent
+                                ? report.sentTransactions
+                                : report.sentTransactions.take(4))
+                            .map((t) => _buildReportTxTile(ctx, t, maskIds)),
+                        if (report.sentTransactions.length > 4)
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton(
+                              onPressed: () =>
+                                  setSheetState(() => expandSent = !expandSent),
+                              child: Text(
+                                expandSent
+                                    ? 'Show fewer sent'
+                                    : 'Show ${report.sentTransactions.length - 4} more sent...',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                          ),
+                      ],
+                      if (report.overallConclusion.isNotEmpty) ...[
+                        const SizedBox(height: 14),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppTheme.primary.withOpacity(0.08),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                                color: AppTheme.primary.withOpacity(0.25)),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Icon(Icons.summarize_outlined,
+                                  size: 16, color: AppTheme.primary),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  report.overallConclusion,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: AppTheme.textPrimary,
+                                    height: 1.35,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ],
                     ],
                     const SizedBox(height: 16),
@@ -1493,22 +1765,24 @@ class _PeopleScreenState extends State<PeopleScreen> {
     );
   }
 
-  Widget _buildReportTxTile(TransactionModel t, bool maskIds) {
+  Widget _buildReportTxTile(
+      BuildContext ctx, TransactionModel t, bool maskIds) {
     final ref = t.bankReference;
     final refDisplay = ref == null || ref.isEmpty
-        ? null
+        ? 'Not available'
         : (maskIds ? PersonIdentityService.maskIdentifier(ref) : ref);
     return Card(
       color: AppTheme.surfaceSubtle,
       margin: const EdgeInsets.only(bottom: 6),
       child: ListTile(
         dense: true,
+        onTap: () => TransactionsScreen.showTransactionDetailSheet(ctx, t),
         title: Text(
           '${t.cleanMerchantName} (${t.purpose})',
           style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
         ),
         subtitle: Text(
-          '${t.date}${t.txTime != null ? ' ${t.txTime}' : ''}${refDisplay != null ? ' • Ref: $refDisplay' : ''} • ${t.paymentStatus}',
+          '${t.date}${t.txTime != null ? ' ${t.txTime}' : ''} • Ref: $refDisplay • ${t.paymentStatus}',
           style: const TextStyle(fontSize: 10.5, color: AppTheme.textFaint),
         ),
         trailing: Row(

@@ -131,6 +131,9 @@ class FinanceProvider extends ChangeNotifier {
     String? endDate,
     String directionFilter = 'all',
     String? purposeFilter,
+    String? statusFilter,
+    int? minAmountPaise,
+    String? searchRefQuery,
   }) {
     final matches = people.where((p) => p.id == personId && !p.deleted);
     if (matches.isEmpty) return null;
@@ -147,6 +150,9 @@ class FinanceProvider extends ChangeNotifier {
       endDate: endDate,
       directionFilter: directionFilter,
       purposeFilter: purposeFilter,
+      statusFilter: statusFilter,
+      minAmountPaise: minAmountPaise,
+      searchRefQuery: searchRefQuery,
     );
   }
 
@@ -815,6 +821,7 @@ class FinanceProvider extends ChangeNotifier {
     String? reason,
     String? dueDate,
     String? notes,
+    String? linkedTransactionId,
   }) async {
     if (amountPaise <= 0) {
       throw ArgumentError('Amount must be greater than ₹0.');
@@ -830,6 +837,7 @@ class FinanceProvider extends ChangeNotifier {
       date: dateIso,
       reason: reason?.trim().isEmpty == true ? null : reason?.trim(),
       dueDate: dueDate?.trim().isEmpty == true ? null : dueDate?.trim(),
+      linkedTransactionId: linkedTransactionId,
       notes: notes?.trim().isEmpty == true ? null : notes?.trim(),
       syncEnabled: isSignedIn,
     );
@@ -839,6 +847,58 @@ class FinanceProvider extends ChangeNotifier {
     if (isSignedIn) {
       syncNow();
     }
+  }
+
+  /// Creates a confirmed person link + loan/debt obligation directly from an existing bank transaction
+  /// so the same payment is never double-counted or manually re-entered (Spec §6).
+  Future<PersonDebtRecord> createDebtFromTransaction({
+    required TransactionModel transaction,
+    required String personName,
+    required String direction, // 'lent' | 'borrowed'
+    String? reason,
+    String? dueDate,
+  }) async {
+    final person = await findOrCreatePerson(personName);
+    final debt = PersonDebtRecord(
+      id: UuidGenerator.v4(),
+      userId: _currentUserId,
+      personId: person.id,
+      direction: direction,
+      principalAmount: transaction.amount,
+      paidAmount: 0,
+      date: transaction.date,
+      reason: reason?.trim().isNotEmpty == true
+          ? reason!.trim()
+          : transaction.cleanMerchantName,
+      dueDate: dueDate?.trim().isEmpty == true ? null : dueDate?.trim(),
+      linkedTransactionId: transaction.id,
+      syncEnabled: isSignedIn,
+    );
+    await DatabaseService.instance
+        .insertPersonDebt(debt, userId: _currentUserId);
+    await DatabaseService.instance.upsertTransactionPersonLink(
+      TransactionPersonLink(
+        id: UuidGenerator.v4(),
+        userId: _currentUserId,
+        transactionId: transaction.id,
+        personId: person.id,
+        confidence: 1.0,
+        matchBasis: 'loan_from_tx',
+        status: PersonLinkStatuses.confirmed,
+        syncEnabled: isSignedIn,
+      ),
+      userId: _currentUserId,
+    );
+    await DatabaseService.instance.updateTransactionClassification(
+      id: transaction.id,
+      purpose: TransactionPurposes.loan,
+      userId: _currentUserId,
+    );
+    await loadData();
+    if (isSignedIn) {
+      syncNow();
+    }
+    return debt;
   }
 
   Future<void> recordDebtRepayment({

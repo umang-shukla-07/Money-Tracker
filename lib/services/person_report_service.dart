@@ -60,6 +60,8 @@ class PersonReportService {
         (report.balanceSummary.netOwedToYou / 100.0).toStringAsFixed(2),
         report.balanceSummary.netOwedToYou >= 0 ? 'Owes you' : 'You owe',
       ],
+      if (report.overallConclusion.isNotEmpty)
+        ['Overall Conclusion', report.overallConclusion],
       [],
       [
         'Section',
@@ -266,6 +268,20 @@ class PersonReportService {
     drawTxTable('MONEY RECEIVED (${report.receivedCount})',
         report.receivedTransactions);
     drawTxTable('MONEY SENT (${report.sentCount})', report.sentTransactions);
+
+    if (report.overallConclusion.isNotEmpty) {
+      if (y > currentPage.getClientSize().height - 60) {
+        currentPage = document.pages.add();
+        y = 0;
+      }
+      currentPage.graphics.drawString(
+        _pdfSafeText('Summary: ${report.overallConclusion}'),
+        bodyFont,
+        brush: headerBrush,
+        bounds: Rect.fromLTWH(0, y, pageWidth, 32),
+      );
+      y += 34;
+    }
 
     if (y > currentPage.getClientSize().height - 30) {
       currentPage = document.pages.add();

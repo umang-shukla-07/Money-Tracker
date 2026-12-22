@@ -20,7 +20,8 @@ class PersonMatchCandidate {
     this.extractedIdentifierValue,
   });
 
-  TransactionPersonLink toSuggestedLink({String? userId, bool syncEnabled = false}) {
+  TransactionPersonLink toSuggestedLink(
+      {String? userId, bool syncEnabled = false}) {
     return TransactionPersonLink(
       id: UuidGenerator.v4(),
       userId: userId,
@@ -60,6 +61,20 @@ class PersonTimelineEntry {
   });
 }
 
+class MonthlyPersonStat {
+  final String month; // YYYY-MM
+  final int receivedPaise;
+  final int sentPaise;
+  final int count;
+
+  const MonthlyPersonStat({
+    required this.month,
+    required this.receivedPaise,
+    required this.sentPaise,
+    required this.count,
+  });
+}
+
 class PersonInsightsReport {
   final PersonContact person;
   final List<PersonIdentifier> identifiers;
@@ -71,6 +86,12 @@ class PersonInsightsReport {
   final int netTransferPaise;
   final int receivedCount;
   final int sentCount;
+  final int averageReceivedPaise;
+  final int averageSentPaise;
+  final String? busiestDate;
+  final int busiestDateCount;
+  final List<MonthlyPersonStat> monthlyBreakdown;
+  final String overallConclusion;
   final List<TransactionModel> receivedTransactions;
   final List<TransactionModel> sentTransactions;
   final List<PersonTimelineEntry> timeline;
@@ -87,6 +108,12 @@ class PersonInsightsReport {
     required this.netTransferPaise,
     required this.receivedCount,
     required this.sentCount,
+    this.averageReceivedPaise = 0,
+    this.averageSentPaise = 0,
+    this.busiestDate,
+    this.busiestDateCount = 0,
+    this.monthlyBreakdown = const [],
+    this.overallConclusion = '',
     required this.receivedTransactions,
     required this.sentTransactions,
     required this.timeline,
@@ -214,7 +241,8 @@ class PersonIdentityService {
       }
 
       // 2. Contact phone or full/partial name match (always conservative)
-      final txTokens = _normalizeTokens('${tx.cleanMerchantName} ${tx.rawDescription}');
+      final txTokens =
+          _normalizeTokens('${tx.cleanMerchantName} ${tx.rawDescription}');
       for (final person in activePeople) {
         if (rejectedPersonIds.contains(person.id) ||
             alreadySuggestedIds.contains(person.id)) {
@@ -246,8 +274,8 @@ class PersonIdentityService {
             firstToken.length >= 3 && txTokens.contains(firstToken);
 
         if (fullNamePresent || tokenMatched) {
-          final isAmbiguous = (firstTokenCount[firstToken] ?? 0) > 1 &&
-              !fullNamePresent;
+          final isAmbiguous =
+              (firstTokenCount[firstToken] ?? 0) > 1 && !fullNamePresent;
           suggestions.add(PersonMatchCandidate(
             transaction: tx,
             person: person,
@@ -280,6 +308,9 @@ class PersonIdentityService {
     String? endDate,
     String directionFilter = 'all', // 'all' | 'credit' | 'debit'
     String? purposeFilter,
+    String? statusFilter,
+    int? minAmountPaise,
+    String? searchRefQuery,
   }) {
     final confirmedTxIds = links
         .where((l) => !l.deleted && l.personId == person.id && l.isConfirmed)
@@ -303,15 +334,20 @@ class PersonIdentityService {
     }
 
     bool withinPeriod(String date) {
-      if (startDate != null && startDate.isNotEmpty && date.compareTo(startDate) < 0) {
+      if (startDate != null &&
+          startDate.isNotEmpty &&
+          date.compareTo(startDate) < 0) {
         return false;
       }
-      if (endDate != null && endDate.isNotEmpty && date.compareTo(endDate) > 0) {
+      if (endDate != null &&
+          endDate.isNotEmpty &&
+          date.compareTo(endDate) > 0) {
         return false;
       }
       return true;
     }
 
+    final refQ = searchRefQuery?.trim().toLowerCase() ?? '';
     final matchedTxns = transactions.where((t) {
       if (t.deleted || !confirmedTxIds.contains(t.id)) return false;
       if (!withinPeriod(t.date)) return false;
@@ -321,6 +357,20 @@ class PersonIdentityService {
           purposeFilter != 'all' &&
           t.purpose != purposeFilter) {
         return false;
+      }
+      if (statusFilter != null &&
+          statusFilter != 'all' &&
+          t.paymentStatus != statusFilter) {
+        return false;
+      }
+      if (minAmountPaise != null && t.amount < minAmountPaise) {
+        return false;
+      }
+      if (refQ.isNotEmpty) {
+        final hay =
+            '${t.bankReference ?? ''} ${t.cleanMerchantName} ${t.rawDescription} ${t.notes ?? ''}'
+                .toLowerCase();
+        if (!hay.contains(refQ)) return false;
       }
       return true;
     }).toList()
@@ -333,12 +383,79 @@ class PersonIdentityService {
     final received = matchedTxns.where((t) => t.isCredit).toList();
     final sent = matchedTxns.where((t) => t.isDebit).toList();
 
-    final receivedPaise = received
+    final nonFailedReceived = received
         .where((t) => t.paymentStatus != PaymentStatuses.failed)
-        .fold<int>(0, (s, t) => s + t.amount);
-    final sentPaise = sent
-        .where((t) => t.paymentStatus != PaymentStatuses.failed)
-        .fold<int>(0, (s, t) => s + t.amount);
+        .toList();
+    final nonFailedSent =
+        sent.where((t) => t.paymentStatus != PaymentStatuses.failed).toList();
+
+    final receivedPaise =
+        nonFailedReceived.fold<int>(0, (s, t) => s + t.amount);
+    final sentPaise = nonFailedSent.fold<int>(0, (s, t) => s + t.amount);
+    final avgReceivedPaise = nonFailedReceived.isEmpty
+        ? 0
+        : (receivedPaise / nonFailedReceived.length).round();
+    final avgSentPaise =
+        nonFailedSent.isEmpty ? 0 : (sentPaise / nonFailedSent.length).round();
+
+    final monthBuckets =
+        <String, ({int receivedPaise, int sentPaise, int count})>{};
+    final dayCounts = <String, int>{};
+    for (final t in matchedTxns) {
+      dayCounts[t.date] = (dayCounts[t.date] ?? 0) + 1;
+      if (t.date.length >= 7) {
+        final ym = t.date.substring(0, 7);
+        final prev =
+            monthBuckets[ym] ?? (receivedPaise: 0, sentPaise: 0, count: 0);
+        final nonFailed = t.paymentStatus != PaymentStatuses.failed;
+        monthBuckets[ym] = (
+          receivedPaise:
+              prev.receivedPaise + (nonFailed && t.isCredit ? t.amount : 0),
+          sentPaise: prev.sentPaise + (nonFailed && t.isDebit ? t.amount : 0),
+          count: prev.count + 1,
+        );
+      }
+    }
+
+    final monthlyBreakdown = monthBuckets.entries
+        .map((e) => MonthlyPersonStat(
+              month: e.key,
+              receivedPaise: e.value.receivedPaise,
+              sentPaise: e.value.sentPaise,
+              count: e.value.count,
+            ))
+        .toList()
+      ..sort((a, b) => b.month.compareTo(a.month));
+
+    String? busiestDate;
+    int busiestDateCount = 0;
+    dayCounts.forEach((day, count) {
+      if (count > busiestDateCount ||
+          (count == busiestDateCount &&
+              busiestDate != null &&
+              day.compareTo(busiestDate!) > 0)) {
+        busiestDate = day;
+        busiestDateCount = count;
+      }
+    });
+
+    final periodLabel = (startDate != null && startDate.isNotEmpty) ||
+            (endDate != null && endDate.isNotEmpty)
+        ? 'From ${startDate ?? 'beginning'} to ${endDate ?? 'present'}'
+        : 'Across all recorded transactions';
+    final String overallConclusion;
+    if (received.isEmpty && sent.isEmpty) {
+      overallConclusion =
+          '$periodLabel, no confirmed transactions matched for ${person.name}.';
+    } else {
+      final flowSentence = sentPaise > receivedPaise
+          ? 'Your outgoing transfers exceeded your incoming transfers by ${formatInrPaise(sentPaise - receivedPaise)}.'
+          : (receivedPaise > sentPaise
+              ? 'Your incoming transfers exceeded your outgoing transfers by ${formatInrPaise(receivedPaise - sentPaise)}.'
+              : 'Your incoming and outgoing transfers balanced cleanly.');
+      overallConclusion =
+          '$periodLabel, you made ${sent.length} payment(s) to ${person.name} totalling ${formatInrPaise(sentPaise)} and received ${received.length} payment(s) totalling ${formatInrPaise(receivedPaise)}. $flowSentence';
+    }
 
     final overallSummary = PeopleLedgerService.computeSummary(
       people: [person],
@@ -376,8 +493,7 @@ class PersonIdentityService {
       timeline.add(PersonTimelineEntry(
         date: d.date,
         title: d.isLent ? 'Loan Given' : 'Loan Borrowed',
-        subtitle:
-            '${d.reason ?? 'Personal obligation'} • ${d.statusLabel}',
+        subtitle: '${d.reason ?? 'Personal obligation'} • ${d.statusLabel}',
         amountPaise: d.principalAmount,
         isIncoming: !d.isLent,
         kind: 'debt',
@@ -390,9 +506,8 @@ class PersonIdentityService {
       if (!withinPeriod(r.date)) continue;
       timeline.add(PersonTimelineEntry(
         date: r.date,
-        title: r.direction == 'received'
-            ? 'Repayment Received'
-            : 'Repayment Paid',
+        title:
+            r.direction == 'received' ? 'Repayment Received' : 'Repayment Paid',
         subtitle: r.notes ?? 'Obligation settlement',
         amountPaise: r.amount,
         isIncoming: r.direction == 'received',
@@ -439,6 +554,12 @@ class PersonIdentityService {
       netTransferPaise: receivedPaise - sentPaise,
       receivedCount: received.length,
       sentCount: sent.length,
+      averageReceivedPaise: avgReceivedPaise,
+      averageSentPaise: avgSentPaise,
+      busiestDate: busiestDate,
+      busiestDateCount: busiestDateCount,
+      monthlyBreakdown: monthlyBreakdown,
+      overallConclusion: overallConclusion,
       receivedTransactions: received,
       sentTransactions: sent,
       timeline: timeline,
@@ -455,4 +576,3 @@ class PersonIdentityService {
         .toList();
   }
 }
-
