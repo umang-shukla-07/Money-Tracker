@@ -208,7 +208,7 @@ class TransactionsScreen extends StatelessWidget {
                       final t = txns[index];
                       return InkWell(
                         borderRadius: BorderRadius.circular(14),
-                        onTap: () => _showTransactionOptions(context, t),
+                        onTap: () => showTransactionDetailSheet(context, t),
                         child: Container(
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
@@ -387,7 +387,15 @@ class TransactionsScreen extends StatelessWidget {
     );
   }
 
-  void _showTransactionOptions(BuildContext context, TransactionModel t) {
+  /// Opens the interactive transaction inspection/purpose/link sheet from any screen.
+  static void showTransactionDetailSheet(
+    BuildContext context,
+    TransactionModel t,
+  ) =>
+      _showTransactionOptions(context, t);
+
+  static void _showTransactionOptions(
+      BuildContext context, TransactionModel t) {
     final finance = context.read<FinanceProvider>();
     final confirmedLinks = finance.transactionPersonLinks
         .where((l) => l.transactionId == t.id && l.isConfirmed && !l.deleted)
@@ -597,7 +605,7 @@ class TransactionsScreen extends StatelessWidget {
     );
   }
 
-  void _showLinkPersonDialog(
+  static void _showLinkPersonDialog(
     BuildContext context,
     FinanceProvider finance,
     TransactionModel t,
@@ -616,7 +624,8 @@ class TransactionsScreen extends StatelessWidget {
                 .where((d) =>
                     !d.deleted &&
                     !d.isSettled &&
-                    (selectedPersonId == null || d.personId == selectedPersonId))
+                    (selectedPersonId == null ||
+                        d.personId == selectedPersonId))
                 .toList();
 
             return AlertDialog(
@@ -740,7 +749,7 @@ class TransactionsScreen extends StatelessWidget {
     );
   }
 
-  void _showChangeCategoryDialog(
+  static void _showChangeCategoryDialog(
     BuildContext context,
     FinanceProvider finance,
     TransactionModel t,

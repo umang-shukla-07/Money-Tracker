@@ -21,16 +21,15 @@ class GeminiService {
         model: 'gemini-2.5-flash',
         apiKey: apiKey,
         systemInstruction: Content.system(
-          'You are LedgerLens AI, an expert private Indian personal finance assistant. '
-          'You analyze the user\'s Indian banking statements (HDFC, SBI, ICICI, Axis). '
-          'Always use Indian Rupee (₹) formatting and Lakhs/Crores when appropriate. '
-          'Keep your answers concise, structured, and helpful. Never invent numbers; '
-          'only rely on the provided financial context.',
+          'You are LedgerLens Financial Intelligence, a concise Indian personal finance assistant. '
+          'Every rupee amount and transaction count inside Verified Financial Facts was computed deterministically on-device. '
+          'Explain causes, patterns, and relationships clearly in Indian Rupee (₹) formatting. '
+          'NEVER recalculate totals or invent numbers/transactions outside Verified Financial Facts.',
         ),
       );
 
       final prompt = '''
-User Transactions Context:
+Verified Financial Facts (computed on-device for this query only):
 $financialContext
 
 User Question:

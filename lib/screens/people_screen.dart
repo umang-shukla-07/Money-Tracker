@@ -12,15 +12,40 @@ import '../services/statement_parser.dart';
 import '../theme/app_theme.dart';
 
 class PeopleScreen extends StatefulWidget {
-  const PeopleScreen({super.key});
+  final int initialSegment;
+  final String? initialPersonId;
+
+  const PeopleScreen({
+    super.key,
+    this.initialSegment = 0,
+    this.initialPersonId,
+  });
 
   @override
   State<PeopleScreen> createState() => _PeopleScreenState();
 }
 
 class _PeopleScreenState extends State<PeopleScreen> {
-  int _segment = 0; // 0: People, 1: Groups, 2: History
+  late int _segment = widget.initialSegment; // 0: People, 1: Groups, 2: History
   String _searchQuery = '';
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialPersonId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final summaries =
+            context.read<FinanceProvider>().peopleSummary.personSummaries;
+        final match = summaries
+            .where((s) => s.person.id == widget.initialPersonId)
+            .firstOrNull;
+        if (match != null) {
+          _showPersonProfileSheet(match);
+        }
+      });
+    }
+  }
 
   static String _todayIso() {
     final now = DateTime.now();

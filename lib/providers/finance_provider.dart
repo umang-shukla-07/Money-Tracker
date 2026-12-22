@@ -1349,37 +1349,57 @@ class FinanceProvider extends ChangeNotifier {
     return result;
   }
 
-  /// Queries Gemini AI when API key is set; falls back to local QueryEngine if no key or offline
+  QueryResult? _lastQueryResult;
+  String? _lastQueryInput;
+
+  /// Queries local deterministic Financial Intelligence across all ledgers,
+  /// optionally using Gemini AI strictly to explain verified local findings.
   Future<String> askQuery(String query) async {
-    if (_hasGeminiApiKey) {
-      final contextBuffer = StringBuffer();
-      contextBuffer.writeln(
-          'Total Income: ₹$totalIncome, Total Expenses: ₹$totalExpense, Net Savings: ₹$netFlow');
-      contextBuffer.writeln('Recent Transactions:');
-      for (final t in _allTransactions.take(25)) {
-        contextBuffer.writeln(
-            '${t.date} | ${t.cleanMerchantName} | ${t.formattedAmount} | ${t.categoryName}');
-      }
-
-      final aiResponse = await GeminiService.instance.askFinancialQuestion(
-        question: query,
-        financialContext: contextBuffer.toString(),
-      );
-
-      if (aiResponse != null && aiResponse.trim().isNotEmpty) {
-        return aiResponse.trim();
-      }
-    }
-
-    // Rules-only fallback execution
     final localResult = QueryEngine.executeQuery(
       query,
       _allTransactions,
+      people: people,
+      personIdentifiers: personIdentifiers,
+      transactionPersonLinks: transactionPersonLinks,
+      personDebts: personDebts,
+      debtRepayments: debtRepayments,
+      expenseGroups: expenseGroups,
+      groupMembers: groupMembers,
       groupExpenses: groupExpenses,
       groupSplits: groupSplits,
       refundLinks: refundLinks,
     );
-    return localResult.answer;
+
+    QueryResult finalResult = localResult;
+
+    if (_hasGeminiApiKey &&
+        localResult.needsAiInterpretation &&
+        localResult.verifiedContextPrompt != null) {
+      final aiResponse = await GeminiService.instance.askFinancialQuestion(
+        question: query,
+        financialContext: localResult.verifiedContextPrompt!,
+      );
+
+      if (aiResponse != null && aiResponse.trim().isNotEmpty) {
+        finalResult = localResult.copyWith(answer: aiResponse.trim());
+      }
+    }
+
+    _lastQueryInput = query;
+    _lastQueryResult = finalResult;
+    return finalResult.answer;
+  }
+
+  /// Returns full structured intelligence results including clickable transactions,
+  /// people, and groups while preserving subclass overrides of [askQuery].
+  Future<QueryResult> askQueryDetailed(String query) async {
+    final ans = await askQuery(query);
+    if (_lastQueryInput == query &&
+        _lastQueryResult != null &&
+        _lastQueryResult!.answer == ans) {
+      return _lastQueryResult!;
+    }
+    return QueryResult(answer: ans);
   }
 
   void setSearchQuery(String query) {

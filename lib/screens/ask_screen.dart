@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/finance_provider.dart';
+import '../services/query_engine.dart';
 import '../theme/app_theme.dart';
+import 'people_screen.dart';
+import 'transactions_screen.dart';
 
 class AskScreen extends StatefulWidget {
   const AskScreen({super.key});
@@ -14,8 +17,14 @@ class _ChatMessage {
   final String text;
   final bool isUser;
   final DateTime time;
+  final QueryResult? result;
 
-  _ChatMessage({required this.text, required this.isUser, required this.time});
+  _ChatMessage({
+    required this.text,
+    required this.isUser,
+    required this.time,
+    this.result,
+  });
 }
 
 class _AskScreenState extends State<AskScreen> {
@@ -33,7 +42,7 @@ class _AskScreenState extends State<AskScreen> {
   final List<_ChatMessage> _messages = [
     _ChatMessage(
       text:
-          'Ask me anything about your stored transactions — e.g. salary credits, dining spend, SIP investments, utility bills, UPI transfers, or net savings.',
+          'Ask LedgerLens Intelligence about spending changes, unusual payments, who owes you, group settlements, unmatched refunds, or net savings gaps.',
       isUser: false,
       time: DateTime.now(),
     ),
@@ -66,13 +75,14 @@ class _AskScreenState extends State<AskScreen> {
 
     try {
       final finance = context.read<FinanceProvider>();
-      final answer = await finance.askQuery(text);
+      final detailed = await finance.askQueryDetailed(text);
       if (mounted) {
         setState(() {
           _messages.add(_ChatMessage(
-            text: answer,
+            text: detailed.answer,
             isUser: false,
             time: DateTime.now(),
+            result: detailed,
           ));
         });
         _scrollToBottom();
@@ -98,6 +108,7 @@ class _AskScreenState extends State<AskScreen> {
   @override
   Widget build(BuildContext context) {
     final finance = context.watch<FinanceProvider>();
+    final bubbleMaxWidth = MediaQuery.of(context).size.width * 0.82;
 
     return Scaffold(
       appBar: AppBar(
@@ -105,7 +116,7 @@ class _AskScreenState extends State<AskScreen> {
           children: [
             const Flexible(
               child: Text(
-                'Ask Your Money',
+                'LedgerLens Intelligence',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -125,7 +136,7 @@ class _AskScreenState extends State<AskScreen> {
                 ),
               ),
               child: Text(
-                finance.hasGeminiApiKey ? 'Gemini AI' : 'Offline Rules',
+                finance.hasGeminiApiKey ? 'Gemini + Verified' : 'Offline Intel',
                 style: TextStyle(
                   fontSize: 10,
                   fontFamily: 'monospace',
@@ -149,28 +160,50 @@ class _AskScreenState extends State<AskScreen> {
               child: Row(
                 children: [
                   _SuggestionChip(
+                    label: 'Who owes me?',
+                    onTap: () => _sendMessage('Who owes me money?'),
+                  ),
+                  const SizedBox(width: 8),
+                  _SuggestionChip(
+                    label: 'Why did spending change?',
+                    onTap: () => _sendMessage('Why did spending change?'),
+                  ),
+                  const SizedBox(width: 8),
+                  _SuggestionChip(
                     label: 'Did I receive salary?',
                     onTap: () => _sendMessage('Did I receive salary?'),
                   ),
                   const SizedBox(width: 8),
                   _SuggestionChip(
-                    label: 'How much in SIPs?',
-                    onTap: () => _sendMessage('How much did I invest in SIPs?'),
+                    label: 'Unmatched refunds',
+                    onTap: () => _sendMessage('Show unmatched refunds'),
                   ),
                   const SizedBox(width: 8),
                   _SuggestionChip(
-                    label: 'Electricity bill status?',
-                    onTap: () => _sendMessage('What was my electricity bill?'),
+                    label: 'Explain savings gap',
+                    onTap: () => _sendMessage(
+                        'Why is my available balance different from my net savings?'),
                   ),
                   const SizedBox(width: 8),
                   _SuggestionChip(
-                    label: 'List all UPI payments',
-                    onTap: () => _sendMessage('List all UPI payments'),
+                    label: 'Group settlements',
+                    onTap: () => _sendMessage('How much does everyone owe?'),
                   ),
                 ],
               ),
             ),
           ),
+
+          if (finance.hasGeminiApiKey)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+              color: Colors.purple.withOpacity(0.08),
+              child: const Text(
+                'Privacy: Only locally verified totals & records matched for your question are shared with Gemini.',
+                style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted),
+              ),
+            ),
 
           // Chat messages list
           Expanded(
@@ -201,9 +234,15 @@ class _AskScreenState extends State<AskScreen> {
                                 strokeWidth: 2, color: AppTheme.primary),
                           ),
                           SizedBox(width: 8),
-                          Text('Analyzing transactions...',
+                          Flexible(
+                            child: Text(
+                              'Investigating records...',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                  fontSize: 12, color: AppTheme.textMuted)),
+                                  fontSize: 12, color: AppTheme.textMuted),
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -211,6 +250,12 @@ class _AskScreenState extends State<AskScreen> {
                 }
 
                 final msg = _messages[index];
+                final res = msg.result;
+                final hasEvidence = res != null &&
+                    (res.matchedPeople.isNotEmpty ||
+                        res.matchedGroups.isNotEmpty ||
+                        res.matchedTransactions.isNotEmpty);
+
                 return Align(
                   alignment:
                       msg.isUser ? Alignment.centerRight : Alignment.centerLeft,
@@ -218,9 +263,7 @@ class _AskScreenState extends State<AskScreen> {
                     margin: const EdgeInsets.only(bottom: 12),
                     padding: const EdgeInsets.symmetric(
                         horizontal: 14, vertical: 10),
-                    constraints: BoxConstraints(
-                      maxWidth: MediaQuery.of(context).size.width * 0.8,
-                    ),
+                    constraints: BoxConstraints(maxWidth: bubbleMaxWidth),
                     decoration: BoxDecoration(
                       color: msg.isUser ? AppTheme.primary : AppTheme.surface,
                       borderRadius: BorderRadius.circular(16).copyWith(
@@ -235,15 +278,134 @@ class _AskScreenState extends State<AskScreen> {
                           ? null
                           : Border.all(color: AppTheme.border),
                     ),
-                    child: Text(
-                      msg.text,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: msg.isUser ? Colors.black : AppTheme.textPrimary,
-                        fontWeight:
-                            msg.isUser ? FontWeight.w600 : FontWeight.normal,
-                        height: 1.4,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          msg.text,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: msg.isUser
+                                ? Colors.black
+                                : AppTheme.textPrimary,
+                            fontWeight: msg.isUser
+                                ? FontWeight.w600
+                                : FontWeight.normal,
+                            height: 1.4,
+                          ),
+                        ),
+                        if (!msg.isUser && hasEvidence) ...[
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              ...res.matchedPeople.take(3).map(
+                                    (p) => ActionChip(
+                                      visualDensity: VisualDensity.compact,
+                                      avatar: const Icon(Icons.person_outline,
+                                          size: 14, color: AppTheme.primary),
+                                      label: ConstrainedBox(
+                                        constraints: BoxConstraints(
+                                            maxWidth: bubbleMaxWidth - 72),
+                                        child: Text(
+                                          p.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(fontSize: 11),
+                                        ),
+                                      ),
+                                      backgroundColor: AppTheme.surfaceSubtle,
+                                      side: const BorderSide(
+                                          color: AppTheme.border),
+                                      onPressed: () {
+                                        Navigator.of(context).push(
+                                          MaterialPageRoute(
+                                            builder: (_) => PeopleScreen(
+                                              initialPersonId: p.id,
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                              ...res.matchedGroups.take(2).map(
+                                    (g) => ActionChip(
+                                      visualDensity: VisualDensity.compact,
+                                      avatar: const Icon(Icons.group_outlined,
+                                          size: 14, color: AppTheme.income),
+                                      label: ConstrainedBox(
+                                        constraints: BoxConstraints(
+                                            maxWidth: bubbleMaxWidth - 72),
+                                        child: Text(
+                                          g.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(fontSize: 11),
+                                        ),
+                                      ),
+                                      backgroundColor: AppTheme.surfaceSubtle,
+                                      side: const BorderSide(
+                                          color: AppTheme.border),
+                                      onPressed: () {
+                                        Navigator.of(context).push(
+                                          MaterialPageRoute(
+                                            builder: (_) => const PeopleScreen(
+                                              initialSegment: 1,
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                              ...res.matchedTransactions.take(4).map(
+                                    (t) => ActionChip(
+                                      visualDensity: VisualDensity.compact,
+                                      avatar: Icon(
+                                        t.isCredit
+                                            ? Icons.arrow_downward
+                                            : Icons.arrow_upward,
+                                        size: 13,
+                                        color: t.isCredit
+                                            ? AppTheme.income
+                                            : AppTheme.expense,
+                                      ),
+                                      label: ConstrainedBox(
+                                        constraints: BoxConstraints(
+                                            maxWidth: bubbleMaxWidth - 72),
+                                        child: Text(
+                                          '${t.cleanMerchantName} ${t.formattedAmount}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(fontSize: 11),
+                                        ),
+                                      ),
+                                      backgroundColor: AppTheme.surfaceSubtle,
+                                      side: const BorderSide(
+                                          color: AppTheme.border),
+                                      onPressed: () => TransactionsScreen
+                                          .showTransactionDetailSheet(
+                                        context,
+                                        t,
+                                      ),
+                                    ),
+                                  ),
+                              if (res.matchedTransactions.length > 4)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: Text(
+                                    '+${res.matchedTransactions.length - 4} more matching records',
+                                    style: const TextStyle(
+                                      fontSize: 10.5,
+                                      color: AppTheme.textMuted,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                 );
@@ -266,9 +428,10 @@ class _AskScreenState extends State<AskScreen> {
                       controller: _controller,
                       style: const TextStyle(fontSize: 13),
                       decoration: InputDecoration(
-                        hintText: 'Ask about your transactions...',
+                        hintText:
+                            'Search txns, ask about people, groups, or spikes...',
                         hintStyle: const TextStyle(
-                            fontSize: 13, color: AppTheme.textFaint),
+                            fontSize: 12.5, color: AppTheme.textFaint),
                         contentPadding: const EdgeInsets.symmetric(
                             horizontal: 14, vertical: 10),
                         filled: true,
