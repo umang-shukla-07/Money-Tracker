@@ -26,6 +26,60 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.ledgerlens.app/share")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "shareFile") {
+                    val path = call.argument<String>("path")
+                    val mimeType = call.argument<String>("mimeType") ?: "*/*"
+                    val fileName = call.argument<String>("name")
+                    val subject = call.argument<String>("subject")
+                    val text = call.argument<String>("text")
+                    if (path.isNullOrBlank()) {
+                        result.error("INVALID_ARGS", "Missing file path", null)
+                        return@setMethodCallHandler
+                    }
+                    try {
+                        val source = java.io.File(path)
+                        if (!source.exists()) {
+                            result.error("FILE_NOT_FOUND", "File does not exist: $path", null)
+                            return@setMethodCallHandler
+                        }
+                        val shareDir = java.io.File(cacheDir, "share_plus")
+                        if (!shareDir.exists()) {
+                            shareDir.mkdirs()
+                        }
+                        val targetName = fileName?.takeIf { it.isNotBlank() } ?: source.name
+                        val dest = java.io.File(shareDir, targetName)
+                        source.copyTo(dest, overwrite = true)
+
+                        val uri = androidx.core.content.FileProvider.getUriForFile(
+                            this,
+                            "$packageName.flutter.share_provider",
+                            dest
+                        )
+                        val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = mimeType
+                            putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                            if (!subject.isNullOrBlank()) {
+                                putExtra(android.content.Intent.EXTRA_SUBJECT, subject)
+                            }
+                            if (!text.isNullOrBlank()) {
+                                putExtra(android.content.Intent.EXTRA_TEXT, text)
+                            }
+                            clipData = android.content.ClipData.newRawUri(targetName, uri)
+                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        val chooser = android.content.Intent.createChooser(sendIntent, subject ?: "Share")
+                        chooser.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        startActivity(chooser)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("SHARE_FAILED", e.message ?: "Failed to share file", null)
+                    }
+                } else {
+                    result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SMS_CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {

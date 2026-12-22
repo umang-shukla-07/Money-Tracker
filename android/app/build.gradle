@@ -62,6 +62,8 @@ android {
             // Use dedicated release keystore when key.properties or CI secrets are configured;
             // fall back to debug signing only for local development runs.
             signingConfig = hasReleaseSigning ? signingConfigs.release : signingConfigs.debug
+            minifyEnabled = false
+            shrinkResources = false
         }
     }
 }

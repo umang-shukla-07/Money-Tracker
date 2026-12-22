@@ -201,7 +201,7 @@ class InsightsScreen extends StatelessWidget {
   }
 
   static List<_WeekBucket> _computeWeeklyOutflow(List<TransactionModel> txns) {
-    final debits = txns.where((t) => t.isDebit).toList();
+    final debits = txns.where((t) => t.countsAsPersonalExpense).toList();
     if (debits.isEmpty) return [];
 
     // Group by the latest active YYYY-MM present in transactions
@@ -251,7 +251,7 @@ class InsightsScreen extends StatelessWidget {
     }
 
     final insights = <_InsightData>[];
-    final debits = txns.where((t) => t.isDebit).toList();
+    final debits = txns.where((t) => t.countsAsPersonalExpense).toList();
 
     // Top Spending Category
     final catEntries = finance.categoryBreakdown.entries.toList()

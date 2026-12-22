@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'package:csv/csv.dart';
 import 'package:flutter/material.dart' show Rect;
 import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
+import 'share_service.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
 import '../models/people_models.dart';
 import '../models/transaction_model.dart';
@@ -19,8 +19,7 @@ class PersonReportService {
         .replaceAll(RegExp(r'[^\x20-\x7E\n]'), ' ');
   }
 
-  static String _pdfAmount(int paise) =>
-      _pdfSafeText(formatInrPaise(paise));
+  static String _pdfAmount(int paise) => _pdfSafeText(formatInrPaise(paise));
 
   static String generateCsv(
     PersonInsightsReport report, {
@@ -62,7 +61,16 @@ class PersonReportService {
         report.balanceSummary.netOwedToYou >= 0 ? 'Owes you' : 'You owe',
       ],
       [],
-      ['Section', 'Date', 'Time', 'Counterparty/Details', 'Ref/ID', 'Status', 'Purpose', 'Amount (INR)'],
+      [
+        'Section',
+        'Date',
+        'Time',
+        'Counterparty/Details',
+        'Ref/ID',
+        'Status',
+        'Purpose',
+        'Amount (INR)'
+      ],
     ];
 
     void addTxRows(String label, List<TransactionModel> txns) {
@@ -71,7 +79,9 @@ class PersonReportService {
           label,
           t.date,
           t.txTime ?? '',
-          maskSensitiveIdentifiers ? t.cleanMerchantName : '${t.cleanMerchantName} (${t.rawDescription})',
+          maskSensitiveIdentifiers
+              ? t.cleanMerchantName
+              : '${t.cleanMerchantName} (${t.rawDescription})',
           maskIfNeeded(t.bankReference),
           t.paymentStatus,
           t.purpose,
@@ -98,8 +108,10 @@ class PersonReportService {
     final graphics = page.graphics;
     final pageWidth = page.getClientSize().width;
 
-    final titleFont = PdfStandardFont(PdfFontFamily.helvetica, 16, style: PdfFontStyle.bold);
-    final sectionFont = PdfStandardFont(PdfFontFamily.helvetica, 11, style: PdfFontStyle.bold);
+    final titleFont =
+        PdfStandardFont(PdfFontFamily.helvetica, 16, style: PdfFontStyle.bold);
+    final sectionFont =
+        PdfStandardFont(PdfFontFamily.helvetica, 11, style: PdfFontStyle.bold);
     final bodyFont = PdfStandardFont(PdfFontFamily.helvetica, 9.5);
     final smallFont = PdfStandardFont(PdfFontFamily.helvetica, 8.5);
     final headerBrush = PdfSolidBrush(PdfColor(15, 23, 42));
@@ -220,15 +232,15 @@ class PersonReportService {
 
       for (final t in txns) {
         final r = grid.rows.add();
-        r.cells[0].value =
-            t.txTime != null ? '${t.date}\n${t.txTime}' : t.date;
+        r.cells[0].value = t.txTime != null ? '${t.date}\n${t.txTime}' : t.date;
         r.cells[1].value = _pdfSafeText(maskSensitiveIdentifiers
             ? t.cleanMerchantName
             : '${t.cleanMerchantName}\n${t.rawDescription}');
         final rawRef = t.bankReference ?? '-';
-        r.cells[2].value = _pdfSafeText(maskSensitiveIdentifiers && rawRef != '-'
-            ? PersonIdentityService.maskIdentifier(rawRef)
-            : rawRef);
+        r.cells[2].value = _pdfSafeText(
+            maskSensitiveIdentifiers && rawRef != '-'
+                ? PersonIdentityService.maskIdentifier(rawRef)
+                : rawRef);
         r.cells[3].value = _pdfSafeText(t.paymentStatus);
         r.cells[4].value = _pdfSafeText(t.purpose);
         r.cells[5].value = _pdfAmount(t.amount);
@@ -238,7 +250,8 @@ class PersonReportService {
       }
 
       grid.style.font = smallFont;
-      grid.style.cellPadding = PdfPaddings(left: 4, right: 4, top: 3, bottom: 3);
+      grid.style.cellPadding =
+          PdfPaddings(left: 4, right: 4, top: 3, bottom: 3);
 
       final layoutResult = grid.draw(
         page: currentPage,
@@ -250,7 +263,8 @@ class PersonReportService {
       }
     }
 
-    drawTxTable('MONEY RECEIVED (${report.receivedCount})', report.receivedTransactions);
+    drawTxTable('MONEY RECEIVED (${report.receivedCount})',
+        report.receivedTransactions);
     drawTxTable('MONEY SENT (${report.sentCount})', report.sentTransactions);
 
     if (y > currentPage.getClientSize().height - 30) {
@@ -278,13 +292,15 @@ class PersonReportService {
       maskSensitiveIdentifiers: maskSensitiveIdentifiers,
     );
     final dir = await getTemporaryDirectory();
-    final safeName = report.person.name
-        .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9]+'), '_');
+    final safeName =
+        report.person.name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '_');
     final file = File('${dir.path}/ledgerlens_${safeName}_report.csv');
     await file.writeAsString(csv);
-    await Share.shareXFiles(
-      [XFile(file.path)],
+    await ShareService.shareFile(
+      filePath: file.path,
+      mimeType: 'text/csv',
+      name: 'ledgerlens_${safeName}_report.csv',
+      subject: 'LedgerLens Report — ${report.person.name}',
       text: 'LedgerLens Person-Wise Report — ${report.person.name}',
     );
   }
@@ -298,13 +314,15 @@ class PersonReportService {
       maskSensitiveIdentifiers: maskSensitiveIdentifiers,
     );
     final dir = await getTemporaryDirectory();
-    final safeName = report.person.name
-        .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9]+'), '_');
+    final safeName =
+        report.person.name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '_');
     final file = File('${dir.path}/ledgerlens_${safeName}_report.pdf');
     await file.writeAsBytes(pdfBytes, flush: true);
-    await Share.shareXFiles(
-      [XFile(file.path)],
+    await ShareService.shareFile(
+      filePath: file.path,
+      mimeType: 'application/pdf',
+      name: 'ledgerlens_${safeName}_report.pdf',
+      subject: 'LedgerLens PDF Report — ${report.person.name}',
       text: 'LedgerLens Person-Wise PDF Report — ${report.person.name}',
     );
   }

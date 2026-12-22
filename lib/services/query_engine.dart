@@ -1,4 +1,5 @@
 import 'package:intl/intl.dart';
+import '../models/people_models.dart';
 import '../models/transaction_model.dart';
 import 'people_ledger_service.dart';
 
@@ -23,7 +24,12 @@ class QueryEngine {
 
   /// Executes natural language financial query planning and local execution.
   static QueryResult executeQuery(
-      String query, List<TransactionModel> transactions) {
+    String query,
+    List<TransactionModel> transactions, {
+    List<GroupExpense> groupExpenses = const [],
+    List<GroupExpenseSplit> groupSplits = const [],
+    List<TransactionRefundLink> refundLinks = const [],
+  }) {
     if (query.trim().isEmpty) {
       return const QueryResult(
           answer: 'Please enter a question about your finances.');
@@ -184,6 +190,9 @@ class QueryEngine {
         q.contains('net')) {
       final summary = PeopleLedgerService.computePersonalAccounting(
         transactions: transactions,
+        groupExpenses: groupExpenses,
+        groupSplits: groupSplits,
+        refundLinks: refundLinks,
       );
       final income = summary.personalIncomeRupees;
       final expense = summary.personalExpenseRupees;

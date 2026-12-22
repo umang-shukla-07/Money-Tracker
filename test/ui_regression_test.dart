@@ -298,6 +298,82 @@ void main() {
     }
     tester.view.reset();
   });
+
+  testWidgets(
+      'InsightsScreen excludes failed, loan, and repayment debits from trend and largest expense',
+      (WidgetTester tester) async {
+    final txns = [
+      TransactionModel(
+        id: 't-ordinary',
+        date: '2026-12-10',
+        amount: 15000, // ₹150
+        direction: 'debit',
+        rawDescription: 'UPI-GENUINE-TEA',
+        cleanMerchantName: 'GenuineTea',
+        categoryName: 'Food & Dining',
+        hash: 'h-ordinary',
+        paymentStatus: PaymentStatuses.success,
+        purpose: TransactionPurposes.ordinary,
+      ),
+      TransactionModel(
+        id: 't-failed',
+        date: '2026-12-11',
+        amount: 250000, // ₹2,500
+        direction: 'debit',
+        rawDescription: 'UPI-FAILED-ORDER',
+        cleanMerchantName: 'SwiggyFailed',
+        categoryName: 'Food & Dining',
+        hash: 'h-failed',
+        paymentStatus: PaymentStatuses.failed,
+        purpose: TransactionPurposes.ordinary,
+      ),
+      TransactionModel(
+        id: 't-loan',
+        date: '2026-12-12',
+        amount: 500000, // ₹5,000
+        direction: 'debit',
+        rawDescription: 'UPI-RAHUL-LOAN',
+        cleanMerchantName: 'RahulLoan',
+        categoryName: 'Transfers',
+        hash: 'h-loan',
+        paymentStatus: PaymentStatuses.success,
+        purpose: TransactionPurposes.loan,
+      ),
+      TransactionModel(
+        id: 't-repay',
+        date: '2026-12-13',
+        amount: 300000, // ₹3,000
+        direction: 'debit',
+        rawDescription: 'UPI-REPAY-ALICE',
+        cleanMerchantName: 'RepayAlice',
+        categoryName: 'Transfers',
+        hash: 'h-repay',
+        paymentStatus: PaymentStatuses.success,
+        purpose: TransactionPurposes.repayment,
+      ),
+    ];
+
+    final prov = _OverflowAuditFinanceProvider(txns);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<FinanceProvider>.value(
+        value: prov,
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: const InsightsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('GenuineTea'), findsWidgets);
+    expect(find.textContaining('SwiggyFailed'), findsNothing);
+    expect(find.textContaining('RahulLoan'), findsNothing);
+    expect(find.textContaining('RepayAlice'), findsNothing);
+    expect(find.textContaining('2.5k'), findsNothing);
+    expect(find.textContaining('5.0k'), findsNothing);
+    expect(find.textContaining('3.0k'), findsNothing);
+  });
 }
 
 class _OverflowAuditFinanceProvider extends _FakeUiFinanceProvider {

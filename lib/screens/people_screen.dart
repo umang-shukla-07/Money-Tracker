@@ -214,7 +214,8 @@ class _PeopleScreenState extends State<PeopleScreen> {
     );
   }
 
-  Widget _buildPeopleList(FinanceProvider finance, OverallPeopleSummary summary) {
+  Widget _buildPeopleList(
+      FinanceProvider finance, OverallPeopleSummary summary) {
     final pendingSuggestions = finance.pendingPersonSuggestions;
     final reminders = finance.activeReminders;
     final settlements = finance.reconciliationSuggestions;
@@ -407,7 +408,8 @@ class _PeopleScreenState extends State<PeopleScreen> {
                                 onPressed: () => finance.rejectRefundLink(rf),
                                 child: const Text('Ignore',
                                     style: TextStyle(
-                                        fontSize: 11, color: AppTheme.textMuted)),
+                                        fontSize: 11,
+                                        color: AppTheme.textMuted)),
                               ),
                             ],
                           ),
@@ -449,8 +451,8 @@ class _PeopleScreenState extends State<PeopleScreen> {
                     if (person == null || tx == null) {
                       return const SizedBox.shrink();
                     }
-                    final upi = PersonIdentityService.extractUpiId(
-                        tx.rawDescription);
+                    final upi =
+                        PersonIdentityService.extractUpiId(tx.rawDescription);
                     return Container(
                       margin: const EdgeInsets.only(bottom: 8),
                       padding: const EdgeInsets.all(10),
@@ -496,8 +498,8 @@ class _PeopleScreenState extends State<PeopleScreen> {
                             spacing: 8,
                             children: [
                               OutlinedButton(
-                                onPressed: () => finance
-                                    .confirmPersonMatchAndSaveIdentifier(
+                                onPressed: () =>
+                                    finance.confirmPersonMatchAndSaveIdentifier(
                                   link,
                                   identifierType: upi != null
                                       ? IdentifierTypes.upiId
@@ -641,8 +643,8 @@ class _PeopleScreenState extends State<PeopleScreen> {
                 ),
                 subtitle: Text(
                   'Lent rem: ${formatInrPaise(p.lentRemaining)} • Borrowed rem: ${formatInrPaise(p.borrowedRemaining)} • Group net: ${formatInrPaise((p.groupOwedToYou - p.groupYouOweThem).abs())}',
-                  style:
-                      const TextStyle(fontSize: 10.5, color: AppTheme.textFaint),
+                  style: const TextStyle(
+                      fontSize: 10.5, color: AppTheme.textFaint),
                 ),
                 trailing: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -1206,8 +1208,8 @@ class _PeopleScreenState extends State<PeopleScreen> {
                           avatar: const Icon(Icons.add, size: 15),
                           label: const Text('Add UPI / Alias',
                               style: TextStyle(fontSize: 11)),
-                          onPressed: () =>
-                              _showAddIdentifierDialog(liveFinance, summary.person),
+                          onPressed: () => _showAddIdentifierDialog(
+                              liveFinance, summary.person),
                         ),
                       ],
                     ),
@@ -1259,7 +1261,10 @@ class _PeopleScreenState extends State<PeopleScreen> {
                       ),
                       const SizedBox(height: 12),
                       // Direction Filters & Privacy Export Controls
-                      Row(
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           ChoiceChip(
                             label: const Text('All'),
@@ -1267,28 +1272,24 @@ class _PeopleScreenState extends State<PeopleScreen> {
                             onSelected: (_) =>
                                 setSheetState(() => directionFilter = 'all'),
                           ),
-                          const SizedBox(width: 6),
                           ChoiceChip(
                             label: const Text('Received'),
                             selected: directionFilter == 'credit',
                             onSelected: (_) =>
                                 setSheetState(() => directionFilter = 'credit'),
                           ),
-                          const SizedBox(width: 6),
                           ChoiceChip(
                             label: const Text('Sent'),
                             selected: directionFilter == 'debit',
                             onSelected: (_) =>
                                 setSheetState(() => directionFilter = 'debit'),
                           ),
-                          const Spacer(),
                           Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               const Text('Mask IDs',
                                   style: TextStyle(
-                                      fontSize: 11,
-                                      color: AppTheme.textMuted)),
+                                      fontSize: 11, color: AppTheme.textMuted)),
                               Switch(
                                 value: maskIds,
                                 onChanged: (v) =>
@@ -1303,11 +1304,22 @@ class _PeopleScreenState extends State<PeopleScreen> {
                         children: [
                           Expanded(
                             child: OutlinedButton.icon(
-                              onPressed: () =>
-                                  PersonReportService.sharePdfReport(
-                                report,
-                                maskSensitiveIdentifiers: maskIds,
-                              ),
+                              onPressed: () async {
+                                try {
+                                  await PersonReportService.sharePdfReport(
+                                    report,
+                                    maskSensitiveIdentifiers: maskIds,
+                                  );
+                                } catch (e) {
+                                  if (mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                          content:
+                                              Text('PDF export failed: $e')),
+                                    );
+                                  }
+                                }
+                              },
                               icon: const Icon(Icons.picture_as_pdf_outlined,
                                   size: 16),
                               label: const Text('Export PDF'),
@@ -1316,11 +1328,22 @@ class _PeopleScreenState extends State<PeopleScreen> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: OutlinedButton.icon(
-                              onPressed: () =>
-                                  PersonReportService.shareCsvReport(
-                                report,
-                                maskSensitiveIdentifiers: maskIds,
-                              ),
+                              onPressed: () async {
+                                try {
+                                  await PersonReportService.shareCsvReport(
+                                    report,
+                                    maskSensitiveIdentifiers: maskIds,
+                                  );
+                                } catch (e) {
+                                  if (mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                          content:
+                                              Text('CSV export failed: $e')),
+                                    );
+                                  }
+                                }
+                              },
                               icon: const Icon(Icons.table_chart_outlined,
                                   size: 16),
                               label: const Text('Export CSV'),
@@ -1503,7 +1526,8 @@ class _PeopleScreenState extends State<PeopleScreen> {
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           title: Text('Add Identifier for ${person.name}',
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              style:
+                  const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -1899,8 +1923,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
                       style: TextStyle(fontSize: 11, color: AppTheme.textFaint),
                     ),
                     value: isCollaborative,
-                    onChanged: (v) =>
-                        setDialogState(() => isCollaborative = v),
+                    onChanged: (v) => setDialogState(() => isCollaborative = v),
                   ),
                   if (errText != null) ...[
                     const SizedBox(height: 8),
@@ -2204,7 +2227,8 @@ class _PeopleScreenState extends State<PeopleScreen> {
                       final pcts = <double>[];
                       for (final m in members) {
                         final raw = customCtrls[m.id]!.text.trim();
-                        final v = raw.isEmpty ? 0.0 : (double.tryParse(raw) ?? -1);
+                        final v =
+                            raw.isEmpty ? 0.0 : (double.tryParse(raw) ?? -1);
                         if (v < 0) {
                           setDialogState(() => errText =
                               'Invalid percentage for ${m.displayName}.');

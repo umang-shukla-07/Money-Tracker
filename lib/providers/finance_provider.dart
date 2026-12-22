@@ -632,8 +632,9 @@ class FinanceProvider extends ChangeNotifier {
       personId: personId,
       confidence: confidence,
       matchBasis: matchBasis,
-      status:
-          confirmed ? PersonLinkStatuses.confirmed : PersonLinkStatuses.suggested,
+      status: confirmed
+          ? PersonLinkStatuses.confirmed
+          : PersonLinkStatuses.suggested,
       syncEnabled: isSignedIn,
     );
     await DatabaseService.instance.upsertTransactionPersonLink(
@@ -1215,8 +1216,9 @@ class FinanceProvider extends ChangeNotifier {
       bankFormat: batchTagged.first.bankFormat,
       source: TransactionSources.statement,
       importedCount: batchTagged.length,
-      reviewCount:
-          batchTagged.where((t) => t.reviewStatus == ReviewStatuses.needsReview).length,
+      reviewCount: batchTagged
+          .where((t) => t.reviewStatus == ReviewStatuses.needsReview)
+          .length,
       syncEnabled: isSignedIn,
     );
     await DatabaseService.instance.insertImportBatch(
@@ -1370,7 +1372,13 @@ class FinanceProvider extends ChangeNotifier {
     }
 
     // Rules-only fallback execution
-    final localResult = QueryEngine.executeQuery(query, _allTransactions);
+    final localResult = QueryEngine.executeQuery(
+      query,
+      _allTransactions,
+      groupExpenses: groupExpenses,
+      groupSplits: groupSplits,
+      refundLinks: refundLinks,
+    );
     return localResult.answer;
   }
 

@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ledgerlens/models/people_models.dart';
 import 'package:ledgerlens/models/transaction_model.dart';
 import 'package:ledgerlens/services/query_engine.dart';
 
@@ -130,6 +131,63 @@ void main() {
       expect(
           res.answer, contains("I couldn't find any transactions related to"));
       expect(res.totalAmount, isNull);
+    });
+
+    test('Nets linked refunds from personal expense in net savings query', () {
+      final txns = [
+        TransactionModel(
+          id: 'sal',
+          date: '2026-12-01',
+          amount: 8000000, // ₹80,000
+          direction: 'credit',
+          rawDescription: 'Salary',
+          cleanMerchantName: 'Acme Corp',
+          categoryName: 'Salary & Income',
+          hash: 'h1',
+          purpose: TransactionPurposes.ordinary,
+        ),
+        TransactionModel(
+          id: 'orig',
+          date: '2026-12-05',
+          amount: 100000, // ₹1,000
+          direction: 'debit',
+          rawDescription: 'Swiggy',
+          cleanMerchantName: 'Swiggy',
+          categoryName: 'Food & Dining',
+          hash: 'h2',
+          purpose: TransactionPurposes.ordinary,
+        ),
+        TransactionModel(
+          id: 'ref',
+          date: '2026-12-07',
+          amount: 40000, // ₹400 refund
+          direction: 'credit',
+          rawDescription: 'Swiggy Refund',
+          cleanMerchantName: 'Swiggy Refund',
+          categoryName: 'Salary & Income',
+          hash: 'h3',
+          purpose: TransactionPurposes.refund,
+        ),
+      ];
+      final refundLinks = [
+        TransactionRefundLink(
+          id: 'rl1',
+          originalTransactionId: 'orig',
+          refundTransactionId: 'ref',
+          refundAmount: 40000,
+          status: PersonLinkStatuses.confirmed,
+          updatedAt: '2026-12-07T00:00:00Z',
+        ),
+      ];
+
+      final res = QueryEngine.executeQuery(
+        'What is my net savings?',
+        txns,
+        refundLinks: refundLinks,
+      );
+      expect(res.totalAmount, equals(79400.0));
+      expect(res.answer, contains('79,400.00'));
+      expect(res.answer, contains('Total Expense: ₹600.00'));
     });
   });
 }
